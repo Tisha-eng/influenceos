@@ -11,10 +11,6 @@
 | Backend API (Node.js) | **Render** — render.com | $7/mo (~₹600) |
 | Frontend (React) | **Vercel** — vercel.com | Free forever |
 
-> **Why not Railway for the database?** Railway gives a $5 trial credit that runs out in 30 days.
-> Neon is genuinely free with no expiry and no credit card required.
-> Render's $7/mo backend is the only way to avoid cold-start delays (free backend tiers sleep after inactivity).
-
 ---
 
 ## PART 1: ONE-TIME SETUP
@@ -63,7 +59,7 @@
    | `FRONTEND_URL` | Leave blank for now, fill after Step 3 |
 
 6. Click **Create Web Service** → wait for deploy (~2 min)
-7. Copy your Render URL: `https://influenceos-api.onrender.com`
+7. Copy your Render URL: `https://influenceos.onrender.com`
 
 ---
 
@@ -395,3 +391,4 @@ GET    /dashboard                           All dashboard stats
 POST   /import/preview                      Parse file, return column mapping + preview rows
 POST   /import/influencers                  Full import (upsert)
 ```
+# influenceos
