@@ -1,0 +1,61 @@
+import axios from 'axios';
+
+const api = axios.create({ baseURL: process.env.REACT_APP_API_URL || '/api' });
+
+api.interceptors.request.use(config => {
+  const token = localStorage.getItem('token');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+api.interceptors.response.use(
+  res => res.data,
+  err => {
+    if (err.response?.status === 401) {
+      localStorage.removeItem('token');
+      window.location.href = '/login';
+    }
+    return Promise.reject(err.response?.data?.error || 'Something went wrong');
+  }
+);
+
+export const auth = {
+  login: (data) => api.post('/auth/login', data),
+  register: (data) => api.post('/auth/register', data),
+  me: () => api.get('/auth/me'),
+};
+export const influencers = {
+  list: (params) => api.get('/influencers', { params }),
+  get: (id) => api.get(`/influencers/${id}`),
+  create: (data) => api.post('/influencers', data),
+  update: (id, data) => api.put(`/influencers/${id}`, data),
+  delete: (id) => api.delete(`/influencers/${id}`),
+  niches: () => api.get('/influencers/meta/niches'),
+};
+export const campaigns = {
+  list: (params) => api.get('/campaigns', { params }),
+  get: (id) => api.get(`/campaigns/${id}`),
+  create: (data) => api.post('/campaigns', data),
+  update: (id, data) => api.put(`/campaigns/${id}`, data),
+  delete: (id) => api.delete(`/campaigns/${id}`),
+  addInfluencer: (id, data) => api.post(`/campaigns/${id}/influencers`, data),
+  updateInfluencer: (id, ciId, data) => api.put(`/campaigns/${id}/influencers/${ciId}`, data),
+};
+export const clients = {
+  list: () => api.get('/clients'),
+  get: (id) => api.get(`/clients/${id}`),
+  create: (data) => api.post('/clients', data),
+  update: (id, data) => api.put(`/clients/${id}`, data),
+  delete: (id) => api.delete(`/clients/${id}`),
+};
+export const payments = {
+  list: (params) => api.get('/payments', { params }),
+  update: (id, data) => api.put(`/payments/${id}`, data),
+};
+export const dashboard = { get: () => api.get('/dashboard') };
+export const importApi = {
+  preview: (file) => { const fd = new FormData(); fd.append('file', file); return api.post('/import/preview', fd); },
+  importInfluencers: (file) => { const fd = new FormData(); fd.append('file', file); return api.post('/import/influencers', fd); },
+};
+
+export default api;

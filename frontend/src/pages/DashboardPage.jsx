@@ -1,0 +1,75 @@
+import { useQuery } from '@tanstack/react-query';
+import { dashboard } from '../lib/api';
+import { Card, StatCard, Badge, statusColor, fmtINR, fmtNum } from '../components/ui';
+import { Users, Rocket, AlertCircle, TrendingUp } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { formatDistanceToNow } from 'date-fns';
+
+export default function DashboardPage() {
+  const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: dashboard.get });
+  const navigate = useNavigate();
+
+  if (isLoading) return <div style={{ color: '#888', padding: 40 }}>Loading dashboard…</div>;
+  if (!data) return null;
+
+  const progress = (c) => {
+    const total = parseInt(c.influencer_count) || 1;
+    const done = parseInt(c.published_count) || 0;
+    return Math.round((done / total) * 100);
+  };
+
+  return (
+    <div>
+      <h1 style={{ fontSize: 22, fontWeight: 600, marginBottom: 6, color: '#1a1a1a' }}>Dashboard</h1>
+      <div style={{ fontSize: 13, color: '#888', marginBottom: 24 }}>Good morning — here's what's happening.</div>
+
+      {/* Stat row */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 24 }}>
+        <StatCard label="Total Influencers" value={fmtNum(data.influencers?.total)} sub={`${data.influencers?.active} active · ${data.influencers?.negotiating} negotiating`} color="#4f46e5" />
+        <StatCard label="Active Campaigns" value={data.campaigns?.active} sub={`${data.campaigns?.planning} in planning`} color="#0891b2" />
+        <StatCard label="Pending Payments" value={fmtINR(data.payments?.pending)} sub={`${data.overdue_payments} overdue`} color={parseInt(data.overdue_payments) > 0 ? '#dc2626' : '#16a34a'} />
+        <StatCard label="Total Paid" value={fmtINR(data.payments?.paid)} sub="all time" color="#16a34a" />
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
+        {/* Active campaigns */}
+        <Card>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            Active Campaigns
+            <button onClick={() => navigate('/campaigns')} style={{ fontSize: 11, color: '#4f46e5', background: 'none', border: 'none', cursor: 'pointer' }}>View all →</button>
+          </div>
+          {!data.active_campaigns?.length && <div style={{ fontSize: 13, color: '#aaa' }}>No active campaigns.</div>}
+          {data.active_campaigns?.map(c => (
+            <div key={c.id} onClick={() => navigate(`/campaigns/${c.id}`)} style={{ padding: '10px 0', borderBottom: '1px solid #f3f3f1', cursor: 'pointer' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 500 }}>{c.name}</div>
+                  <div style={{ fontSize: 11, color: '#888' }}>{c.client_name} · {c.influencer_count} influencers</div>
+                </div>
+                <Badge label={c.status} color={statusColor(c.status)} />
+              </div>
+              <div style={{ background: '#f3f3f1', borderRadius: 4, height: 5, overflow: 'hidden' }}>
+                <div style={{ height: '100%', width: `${progress(c)}%`, background: '#4f46e5', borderRadius: 4, transition: 'width 0.3s' }} />
+              </div>
+              <div style={{ fontSize: 11, color: '#888', marginTop: 3 }}>{c.published_count}/{c.influencer_count} published · {c.end_date ? new Date(c.end_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'No deadline'}</div>
+            </div>
+          ))}
+        </Card>
+
+        {/* Recent activity */}
+        <Card>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 14 }}>Recent Activity</div>
+          {!data.recent_activity?.length && <div style={{ fontSize: 13, color: '#aaa' }}>No activity yet.</div>}
+          {data.recent_activity?.map(a => (
+            <div key={a.id} style={{ padding: '8px 0', borderBottom: '1px solid #f3f3f1', fontSize: 12 }}>
+              <span style={{ fontWeight: 500 }}>{a.user_name || 'System'}</span>
+              {' '}<span style={{ color: '#888' }}>{a.action}</span>{' '}
+              <span style={{ color: '#888' }}>{a.entity_type}</span>
+              <div style={{ fontSize: 11, color: '#bbb', marginTop: 1 }}>{formatDistanceToNow(new Date(a.created_at), { addSuffix: true })}</div>
+            </div>
+          ))}
+        </Card>
+      </div>
+    </div>
+  );
+}
