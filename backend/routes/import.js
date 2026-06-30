@@ -10,33 +10,18 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 // Column name aliases — maps your spreadsheet headers to our DB fields
 const COL_MAP = {
   'name': 'name', 'influencer name': 'name', 'full name': 'name',
-  'instagram': 'ig_handle', 'ig handle': 'ig_handle', 'instagram handle': 'ig_handle', 'ig': 'ig_handle',
-  'instagram url': 'ig_url', 'ig url': 'ig_url',
-  'youtube': 'yt_channel', 'youtube channel': 'yt_channel', 'yt': 'yt_channel',
-  'youtube url': 'yt_url', 'yt url': 'yt_url',
-  'linkedin': 'li_handle', 'linkedin handle': 'li_handle', 'li': 'li_handle',
-  'niche': 'niche', 'category': 'niche', 'genre': 'niche',
-  'sub niche': 'sub_niche', 'sub-niche': 'sub_niche',
-  'city': 'city', 'location': 'city',
-  'language': 'language',
-  'ig followers': 'ig_followers', 'instagram followers': 'ig_followers', 'followers': 'ig_followers',
-  'ig avg likes': 'ig_avg_likes', 'avg likes': 'ig_avg_likes',
-  'ig avg comments': 'ig_avg_comments', 'avg comments': 'ig_avg_comments',
-  'engagement rate': 'ig_eng_rate', 'eng rate': 'ig_eng_rate', 'engagement': 'ig_eng_rate',
-  'yt subscribers': 'yt_subscribers', 'youtube subscribers': 'yt_subscribers', 'subscribers': 'yt_subscribers',
-  'yt avg views': 'yt_avg_views', 'avg views': 'yt_avg_views',
-  'li followers': 'li_followers', 'linkedin followers': 'li_followers',
-  'rate reel': 'rate_ig_reel', 'reel rate': 'rate_ig_reel', 'ig reel rate': 'rate_ig_reel',
-  'rate post': 'rate_ig_post', 'post rate': 'rate_ig_post', 'ig post rate': 'rate_ig_post',
-  'rate story': 'rate_ig_story', 'story rate': 'rate_ig_story',
-  'rate yt video': 'rate_yt_video', 'youtube rate': 'rate_yt_video', 'yt video rate': 'rate_yt_video',
-  'rate yt short': 'rate_yt_short',
-  'rate li post': 'rate_li_post', 'linkedin rate': 'rate_li_post',
-  'manager': 'manager_name', 'manager name': 'manager_name',
-  'manager email': 'manager_email',
+  'category': 'category', 'tier': 'category',
+  'domain': 'domain', 'niche': 'domain', 'genre': 'domain',
+  'platform': 'platform',
+  'platform link': 'platform_link', 'link': 'platform_link', 'profile link': 'platform_link', 'url': 'platform_link',
+  'followers': 'followers', 'subscribers': 'followers',
+  'region': 'region', 'city': 'region', 'location': 'region',
+  'average views': 'avg_views', 'avg views': 'avg_views', 'avg. views': 'avg_views',
+  'rate': 'rate', 'rates': 'rate', 'price': 'rate',
+  'deliverables': 'deliverables', 'deliverable': 'deliverables',
+  'phone number': 'phone_number', 'phone': 'phone_number', 'contact': 'phone_number',
   'manager phone': 'manager_phone', 'manager contact': 'manager_phone',
-  'agency': 'agency_name', 'agency name': 'agency_name',
-  'status': 'status',
+  'language': 'language',
   'notes': 'notes', 'remarks': 'notes',
 };
 
@@ -112,44 +97,38 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
       if (!f.name) { errors.push({ row: i + 2, error: 'Missing name' }); continue; }
 
       try {
-        // Upsert by ig_handle or name
-        const existing = await db.query(
-          `SELECT id FROM influencers WHERE (ig_handle=$1 AND ig_handle != '') OR name ILIKE $2`,
-          [f.ig_handle || '', f.name]
-        );
-
-        const numFields = ['ig_followers','ig_avg_likes','ig_avg_comments','yt_subscribers','yt_avg_views','li_followers',
-          'rate_ig_reel','rate_ig_post','rate_ig_story','rate_yt_video','rate_yt_short','rate_li_post'];
+        const numFields = ['followers', 'avg_views', 'rate'];
         numFields.forEach(field => { if (f[field] !== undefined) f[field] = parseNum(f[field]); });
+
+        // Upsert by (name, platform) — an influencer can have one row per platform
+        const existing = await db.query(
+          `SELECT id FROM influencers WHERE name ILIKE $1 AND platform = $2`,
+          [f.name, f.platform || '']
+        );
 
         if (existing.rows.length) {
           await db.query(
-            `UPDATE influencers SET name=$1, ig_handle=COALESCE(NULLIF($2,''),ig_handle),
-              niche=COALESCE(NULLIF($3,''),niche), ig_followers=COALESCE(NULLIF($4,0),ig_followers),
-              yt_subscribers=COALESCE(NULLIF($5,0),yt_subscribers), li_followers=COALESCE(NULLIF($6,0),li_followers),
-              ig_eng_rate=COALESCE(NULLIF($7,0),ig_eng_rate),
-              rate_ig_reel=COALESCE(NULLIF($8,0),rate_ig_reel), rate_ig_post=COALESCE(NULLIF($9,0),rate_ig_post),
-              manager_name=COALESCE(NULLIF($10,''),manager_name), status=COALESCE(NULLIF($11,''),status),
-              notes=COALESCE(NULLIF($12,''),notes)
-             WHERE id=$13`,
-            [f.name, f.ig_handle||'', f.niche||'', f.ig_followers||0, f.yt_subscribers||0,
-             f.li_followers||0, f.ig_eng_rate||0, f.rate_ig_reel||0, f.rate_ig_post||0,
-             f.manager_name||'', f.status||'', f.notes||'', existing.rows[0].id]
+            `UPDATE influencers SET name=$1, category=COALESCE(NULLIF($2,''),category),
+              domain=COALESCE(NULLIF($3,''),domain), platform_link=COALESCE(NULLIF($4,''),platform_link),
+              followers=COALESCE(NULLIF($5,0),followers), region=COALESCE(NULLIF($6,''),region),
+              avg_views=COALESCE(NULLIF($7,0),avg_views), rate=COALESCE(NULLIF($8,0),rate),
+              deliverables=COALESCE(NULLIF($9,''),deliverables), phone_number=COALESCE(NULLIF($10,''),phone_number),
+              manager_phone=COALESCE(NULLIF($11,''),manager_phone), language=COALESCE(NULLIF($12,''),language),
+              notes=COALESCE(NULLIF($13,''),notes)
+             WHERE id=$14`,
+            [f.name, f.category||'', f.domain||'', f.platform_link||'', f.followers||0, f.region||'',
+             f.avg_views||0, f.rate||0, f.deliverables||'', f.phone_number||'', f.manager_phone||'',
+             f.language||'', f.notes||'', existing.rows[0].id]
           );
           updated++;
         } else {
           await db.query(
-            `INSERT INTO influencers (name, ig_handle, yt_channel, li_handle, niche, city, language,
-              ig_followers, ig_avg_likes, ig_avg_comments, ig_eng_rate, yt_subscribers, yt_avg_views,
-              li_followers, rate_ig_reel, rate_ig_post, rate_ig_story, rate_yt_video, rate_li_post,
-              manager_name, manager_email, manager_phone, agency_name, status, notes)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
-            [f.name, f.ig_handle||'', f.yt_channel||'', f.li_handle||'', f.niche||'', f.city||'', f.language||'',
-             f.ig_followers||0, f.ig_avg_likes||0, f.ig_avg_comments||0, f.ig_eng_rate||0,
-             f.yt_subscribers||0, f.yt_avg_views||0, f.li_followers||0,
-             f.rate_ig_reel||0, f.rate_ig_post||0, f.rate_ig_story||0, f.rate_yt_video||0, f.rate_li_post||0,
-             f.manager_name||'', f.manager_email||'', f.manager_phone||'', f.agency_name||'',
-             f.status||'active', f.notes||'']
+            `INSERT INTO influencers (name, category, domain, platform, platform_link, followers, region,
+              avg_views, rate, deliverables, phone_number, manager_phone, language, notes)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+            [f.name, f.category||null, f.domain||null, f.platform||null, f.platform_link||null,
+             f.followers||0, f.region||null, f.avg_views||0, f.rate||0, f.deliverables||null,
+             f.phone_number||null, f.manager_phone||null, f.language||null, f.notes||null]
           );
           inserted++;
         }

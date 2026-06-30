@@ -26,49 +26,23 @@ CREATE TABLE clients (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Influencers (master database)
+-- Influencers (master database) — one row per influencer per platform
 CREATE TABLE influencers (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   name VARCHAR(255) NOT NULL,
-  -- Platform handles
-  ig_handle VARCHAR(255),
-  ig_url VARCHAR(500),
-  yt_channel VARCHAR(255),
-  yt_url VARCHAR(500),
-  li_handle VARCHAR(255),
-  li_url VARCHAR(500),
-  -- Classification
-  niche VARCHAR(100),
-  sub_niche VARCHAR(100),
-  city VARCHAR(100),
-  language VARCHAR(100),
-  -- Stats (updated manually or via import)
-  ig_followers INTEGER DEFAULT 0,
-  ig_following INTEGER DEFAULT 0,
-  ig_avg_likes INTEGER DEFAULT 0,
-  ig_avg_comments INTEGER DEFAULT 0,
-  ig_eng_rate DECIMAL(5,2) DEFAULT 0,
-  yt_subscribers INTEGER DEFAULT 0,
-  yt_avg_views INTEGER DEFAULT 0,
-  li_followers INTEGER DEFAULT 0,
-  -- Rates (INR)
-  rate_ig_reel INTEGER DEFAULT 0,
-  rate_ig_post INTEGER DEFAULT 0,
-  rate_ig_story INTEGER DEFAULT 0,
-  rate_yt_video INTEGER DEFAULT 0,
-  rate_yt_short INTEGER DEFAULT 0,
-  rate_li_post INTEGER DEFAULT 0,
-  -- Manager / agency
-  manager_name VARCHAR(255),
-  manager_email VARCHAR(255),
+  category VARCHAR(20) CHECK (category IN ('nano','micro','macro','mega')),
+  domain VARCHAR(100),
+  platform VARCHAR(20) CHECK (platform IN ('YT','Instagram','LinkedIn')),
+  platform_link VARCHAR(500),
+  followers INTEGER DEFAULT 0,
+  region VARCHAR(100),
+  avg_views INTEGER DEFAULT 0,
+  rate INTEGER DEFAULT 0,
+  deliverables TEXT,
+  phone_number VARCHAR(50),
   manager_phone VARCHAR(50),
-  agency_name VARCHAR(255),
-  -- Status & meta
-  status VARCHAR(50) DEFAULT 'active', -- active | inactive | negotiating | blacklisted
-  blacklist_reason TEXT,
+  language VARCHAR(100),
   notes TEXT,
-  tags TEXT[], -- e.g. {'tier-1', 'reliable', 'fashion-week'}
-  stats_last_updated DATE,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -146,9 +120,10 @@ CREATE TABLE activity_log (
 );
 
 -- Indexes for fast lookups
-CREATE INDEX idx_influencers_niche ON influencers(niche);
-CREATE INDEX idx_influencers_status ON influencers(status);
-CREATE INDEX idx_influencers_ig_followers ON influencers(ig_followers DESC);
+CREATE INDEX idx_influencers_domain ON influencers(domain);
+CREATE INDEX idx_influencers_category ON influencers(category);
+CREATE INDEX idx_influencers_platform ON influencers(platform);
+CREATE INDEX idx_influencers_followers ON influencers(followers DESC);
 CREATE INDEX idx_campaign_influencers_campaign ON campaign_influencers(campaign_id);
 CREATE INDEX idx_campaign_influencers_influencer ON campaign_influencers(influencer_id);
 CREATE INDEX idx_payments_status ON payments(status);

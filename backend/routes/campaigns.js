@@ -36,7 +36,7 @@ router.get('/:id', async (req, res) => {
     if (!camp.rows.length) return res.status(404).json({ error: 'Not found' });
 
     const influencers = await db.query(
-      `SELECT ci.*, i.name, i.ig_handle, i.yt_channel, i.niche, i.ig_followers, i.yt_subscribers, i.ig_eng_rate
+      `SELECT ci.*, i.name, i.platform, i.platform_link, i.domain, i.followers, i.avg_views, i.rate
        FROM campaign_influencers ci JOIN influencers i ON i.id = ci.influencer_id
        WHERE ci.campaign_id = $1 ORDER BY ci.created_at`, [req.params.id]
     );

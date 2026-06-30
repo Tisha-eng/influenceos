@@ -30,7 +30,7 @@ export const influencers = {
   create: (data) => api.post('/influencers', data),
   update: (id, data) => api.put(`/influencers/${id}`, data),
   delete: (id) => api.delete(`/influencers/${id}`),
-  niches: () => api.get('/influencers/meta/niches'),
+  domains: () => api.get('/influencers/meta/domains'),
 };
 export const campaigns = {
   list: (params) => api.get('/campaigns', { params }),
