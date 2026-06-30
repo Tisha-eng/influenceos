@@ -46,7 +46,11 @@ router.get('/:id', async (req, res) => {
        JOIN influencers i ON i.id = p.influencer_id WHERE p.campaign_id = $1`, [req.params.id]
     );
 
-    res.json({ ...camp.rows[0], influencers: influencers.rows, payments: payments.rows });
+    const paymentTerms = await db.query(
+      `SELECT * FROM campaign_payment_terms WHERE campaign_id = $1 ORDER BY created_at`, [req.params.id]
+    );
+
+    res.json({ ...camp.rows[0], influencers: influencers.rows, payments: payments.rows, payment_terms: paymentTerms.rows });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -85,12 +89,12 @@ router.put('/:id', async (req, res) => {
 // POST /api/campaigns/:id/influencers — add influencer to campaign
 router.post('/:id/influencers', async (req, res) => {
   try {
-    const { influencer_id, agreed_rate, content_type, deliverable_count, notes } = req.body;
+    const { influencer_id, agreed_rate, content_type, deliverable_count, genre, notes } = req.body;
     const result = await db.query(
-      `INSERT INTO campaign_influencers (campaign_id, influencer_id, agreed_rate, content_type, deliverable_count, notes)
-       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (campaign_id, influencer_id) DO UPDATE
-       SET agreed_rate=$3, content_type=$4, deliverable_count=$5, notes=$6 RETURNING *`,
-      [req.params.id, influencer_id, agreed_rate||0, content_type, deliverable_count||1, notes]
+      `INSERT INTO campaign_influencers (campaign_id, influencer_id, agreed_rate, content_type, deliverable_count, genre, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (campaign_id, influencer_id) DO UPDATE
+       SET agreed_rate=$3, content_type=$4, deliverable_count=$5, genre=$6, notes=$7 RETURNING *`,
+      [req.params.id, influencer_id, agreed_rate||0, content_type, deliverable_count||1, genre, notes]
     );
     // create payment record
     await db.query(
@@ -102,18 +106,53 @@ router.post('/:id/influencers', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// PUT /api/campaigns/:id/influencers/:ciId — update assignment status, live URL, actuals
+// PUT /api/campaigns/:id/influencers/:ciId — update assignment status, links, actuals
 router.put('/:id/influencers/:ciId', async (req, res) => {
   try {
     const f = req.body;
     const result = await db.query(
-      `UPDATE campaign_influencers SET status=$1, live_url=$2, live_date=$3,
-        actual_reach=$4, actual_likes=$5, actual_comments=$6, actual_views=$7, notes=$8
-       WHERE id=$9 AND campaign_id=$10 RETURNING *`,
-      [f.status, f.live_url, f.live_date, f.actual_reach, f.actual_likes,
-       f.actual_comments, f.actual_views, f.notes, req.params.ciId, req.params.id]
+      `UPDATE campaign_influencers SET status=$1, genre=$2, utm_link=$3, live_url=$4, live_date=$5,
+        actual_reach=$6, actual_likes=$7, actual_comments=$8, actual_views=$9, comments=$10, notes=$11
+       WHERE id=$12 AND campaign_id=$13 RETURNING *`,
+      [f.status, f.genre, f.utm_link, f.live_url, f.live_date, f.actual_reach, f.actual_likes,
+       f.actual_comments, f.actual_views, f.comments, f.notes, req.params.ciId, req.params.id]
     );
     res.json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/campaigns/:id/payment-terms — add a payment tranche
+router.post('/:id/payment-terms', async (req, res) => {
+  try {
+    const f = req.body;
+    const result = await db.query(
+      `INSERT INTO campaign_payment_terms (campaign_id, package_name, term_label, percentage, due_date, amount, gst, due_amount, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [req.params.id, f.package_name, f.term_label, f.percentage||0, f.due_date, f.amount||0, f.gst||0, f.due_amount||0, f.status||'pending']
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// PUT /api/campaigns/:id/payment-terms/:termId
+router.put('/:id/payment-terms/:termId', async (req, res) => {
+  try {
+    const f = req.body;
+    const result = await db.query(
+      `UPDATE campaign_payment_terms SET package_name=$1, term_label=$2, percentage=$3, due_date=$4,
+        amount=$5, gst=$6, due_amount=$7, status=$8
+       WHERE id=$9 AND campaign_id=$10 RETURNING *`,
+      [f.package_name, f.term_label, f.percentage||0, f.due_date, f.amount||0, f.gst||0, f.due_amount||0, f.status||'pending', req.params.termId, req.params.id]
+    );
+    res.json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// DELETE /api/campaigns/:id/payment-terms/:termId
+router.delete('/:id/payment-terms/:termId', async (req, res) => {
+  try {
+    await db.query('DELETE FROM campaign_payment_terms WHERE id=$1 AND campaign_id=$2', [req.params.termId, req.params.id]);
+    res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

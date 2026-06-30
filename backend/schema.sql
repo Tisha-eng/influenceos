@@ -70,7 +70,7 @@ CREATE TABLE campaigns (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Campaign <-> Influencer assignments
+-- Campaign <-> Influencer assignments (tracking table, mirrors team's sheet workflow)
 CREATE TABLE campaign_influencers (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   campaign_id UUID REFERENCES campaigns(id) ON DELETE CASCADE,
@@ -78,17 +78,36 @@ CREATE TABLE campaign_influencers (
   agreed_rate INTEGER DEFAULT 0,
   content_type VARCHAR(100), -- what they're delivering
   deliverable_count INTEGER DEFAULT 1,
-  status VARCHAR(50) DEFAULT 'outreach', -- outreach | confirmed | content_pending | content_submitted | approved | published | paid
+  status VARCHAR(50) DEFAULT 'outreach', -- outreach | script_pending | script_approved | content_live | paid
+  genre VARCHAR(100), -- content theme/angle, e.g. 'Awareness', 'UGNET exam'
+  utm_link VARCHAR(500),
   live_url VARCHAR(500),
   live_date DATE,
   actual_reach INTEGER,
   actual_likes INTEGER,
   actual_comments INTEGER,
   actual_views INTEGER,
+  comments TEXT,
   notes TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE(campaign_id, influencer_id)
+);
+
+-- Campaign payment terms (one row per tranche, e.g. Advance / Balance)
+CREATE TABLE campaign_payment_terms (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  campaign_id UUID REFERENCES campaigns(id) ON DELETE CASCADE,
+  package_name VARCHAR(255),
+  term_label VARCHAR(100), -- e.g. 'Advance', 'After 70% deliverables'
+  percentage DECIMAL(5,2),
+  due_date DATE,
+  amount INTEGER DEFAULT 0,
+  gst INTEGER DEFAULT 0,
+  due_amount INTEGER DEFAULT 0,
+  status VARCHAR(50) DEFAULT 'pending', -- pending | received
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- Payment records
@@ -129,6 +148,7 @@ CREATE INDEX idx_campaign_influencers_influencer ON campaign_influencers(influen
 CREATE INDEX idx_payments_status ON payments(status);
 CREATE INDEX idx_campaigns_client ON campaigns(client_id);
 CREATE INDEX idx_campaigns_status ON campaigns(status);
+CREATE INDEX idx_campaign_payment_terms_campaign ON campaign_payment_terms(campaign_id);
 
 -- Updated_at auto-trigger
 CREATE OR REPLACE FUNCTION update_updated_at()
@@ -141,3 +161,4 @@ CREATE TRIGGER trg_campaigns_updated BEFORE UPDATE ON campaigns FOR EACH ROW EXE
 CREATE TRIGGER trg_clients_updated BEFORE UPDATE ON clients FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 CREATE TRIGGER trg_payments_updated BEFORE UPDATE ON payments FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 CREATE TRIGGER trg_campaign_influencers_updated BEFORE UPDATE ON campaign_influencers FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+CREATE TRIGGER trg_campaign_payment_terms_updated BEFORE UPDATE ON campaign_payment_terms FOR EACH ROW EXECUTE FUNCTION update_updated_at();
