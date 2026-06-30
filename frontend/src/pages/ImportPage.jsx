@@ -81,11 +81,11 @@ export default function ImportPage() {
           <div style={{ marginTop: 24 }}>
             <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 10 }}>Expected spreadsheet columns</div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {['Name', 'Instagram Handle', 'YouTube Channel', 'LinkedIn Handle', 'Niche', 'City', 'IG Followers', 'YT Subscribers', 'LI Followers', 'Engagement Rate', 'Rate Reel', 'Rate Post', 'Rate Story', 'Rate YT Video', 'Manager Name', 'Manager Phone', 'Status', 'Notes'].map(c => (
+              {['Name', 'Category', 'Domain', 'Platform', 'Platform Link', 'Followers', 'Region', 'Average Views', 'Rate', 'Deliverables', 'Phone Number', 'Manager Phone', 'Language', 'Notes'].map(c => (
                 <span key={c} style={{ fontSize: 11, padding: '3px 8px', background: '#f3f4f6', borderRadius: 4, color: '#555' }}>{c}</span>
               ))}
             </div>
-            <div style={{ fontSize: 12, color: '#aaa', marginTop: 10 }}>Column names are flexible — common variations are automatically recognised. The system will upsert: new influencers are inserted, existing ones (matched by IG handle or name) are updated.</div>
+            <div style={{ fontSize: 12, color: '#aaa', marginTop: 10 }}>Column names are flexible — common variations are automatically recognised. The system will upsert: new influencers are inserted, existing ones (matched by name + platform) are updated. An influencer active on multiple platforms needs one row per platform.</div>
           </div>
         </Card>
       )}

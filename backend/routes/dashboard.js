@@ -6,8 +6,8 @@ router.use(auth);
 router.get('/', async (req, res) => {
   try {
     const [inf, camp, pay, overdue, deliverables] = await Promise.all([
-      db.query(`SELECT COUNT(*) as total, COUNT(*) FILTER (WHERE status='active') as active,
-                COUNT(*) FILTER (WHERE status='negotiating') as negotiating FROM influencers`),
+      db.query(`SELECT COUNT(*) as total,
+                COUNT(DISTINCT name) as unique_people FROM influencers`),
       db.query(`SELECT COUNT(*) as total, COUNT(*) FILTER (WHERE status='active') as active,
                 COUNT(*) FILTER (WHERE status='planning') as planning,
                 COUNT(*) FILTER (WHERE status='completed') as completed FROM campaigns`),

@@ -30,7 +30,7 @@ export const influencers = {
   create: (data) => api.post('/influencers', data),
   update: (id, data) => api.put(`/influencers/${id}`, data),
   delete: (id) => api.delete(`/influencers/${id}`),
-  niches: () => api.get('/influencers/meta/niches'),
+  domains: () => api.get('/influencers/meta/domains'),
 };
 export const campaigns = {
   list: (params) => api.get('/campaigns', { params }),
@@ -40,6 +40,9 @@ export const campaigns = {
   delete: (id) => api.delete(`/campaigns/${id}`),
   addInfluencer: (id, data) => api.post(`/campaigns/${id}/influencers`, data),
   updateInfluencer: (id, ciId, data) => api.put(`/campaigns/${id}/influencers/${ciId}`, data),
+  addPaymentTerm: (id, data) => api.post(`/campaigns/${id}/payment-terms`, data),
+  updatePaymentTerm: (id, termId, data) => api.put(`/campaigns/${id}/payment-terms/${termId}`, data),
+  deletePaymentTerm: (id, termId) => api.delete(`/campaigns/${id}/payment-terms/${termId}`),
 };
 export const clients = {
   list: () => api.get('/clients'),

@@ -7,7 +7,7 @@ import { PageHeader, Badge, Btn, Input, Select, Modal, StatCard, statusColor, fm
 import { Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-const EMPTY = { client_id: '', name: '', brief: '', platform: 'instagram', content_type: 'reel', budget_total: '', start_date: '', end_date: '', status: 'planning', notes: '' };
+const EMPTY = { client_id: '', name: '', brief: '', platform: 'instagram', content_type: 'reel', budget_total: '', start_date: '', end_date: '', status: 'planning', goal_reach: '', notes: '' };
 
 export function CampaignsPage() {
   const navigate = useNavigate();
@@ -88,6 +88,7 @@ export function CampaignsPage() {
             <Input label="Budget (₹)" type="number" value={form.budget_total} onChange={f('budget_total')} />
             <Input label="Start Date" type="date" value={form.start_date} onChange={f('start_date')} />
             <Input label="End Date" type="date" value={form.end_date} onChange={f('end_date')} />
+            <Input label="Goal Reach (KPI)" type="number" value={form.goal_reach} onChange={f('goal_reach')} placeholder="e.g. 4500000" />
             <div style={{ gridColumn: '1/-1' }}>
               <label style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 4 }}>Brief</label>
               <textarea value={form.brief} onChange={e => f('brief')(e.target.value)} rows={3}

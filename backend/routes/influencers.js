@@ -7,23 +7,21 @@ router.use(auth);
 // GET /api/influencers — list with filters
 router.get('/', async (req, res) => {
   try {
-    const { search, niche, status, platform, sort = 'created_at', order = 'desc', page = 1, limit = 50 } = req.query;
+    const { search, category, platform, region, sort = 'created_at', order = 'desc', page = 1, limit = 50 } = req.query;
     const conditions = [];
     const params = [];
     let p = 1;
 
     if (search) {
-      conditions.push(`(name ILIKE $${p} OR ig_handle ILIKE $${p} OR yt_channel ILIKE $${p} OR li_handle ILIKE $${p})`);
+      conditions.push(`(name ILIKE $${p} OR domain ILIKE $${p})`);
       params.push(`%${search}%`); p++;
     }
-    if (niche) { conditions.push(`niche = $${p}`); params.push(niche); p++; }
-    if (status) { conditions.push(`status = $${p}`); params.push(status); p++; }
-    if (platform === 'instagram') { conditions.push(`ig_followers > 0`); }
-    if (platform === 'youtube') { conditions.push(`yt_subscribers > 0`); }
-    if (platform === 'linkedin') { conditions.push(`li_followers > 0`); }
+    if (category) { conditions.push(`category = $${p}`); params.push(category); p++; }
+    if (platform) { conditions.push(`platform = $${p}`); params.push(platform); p++; }
+    if (region) { conditions.push(`region = $${p}`); params.push(region); p++; }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const allowedSort = ['name','ig_followers','yt_subscribers','ig_eng_rate','rate_ig_reel','created_at'];
+    const allowedSort = ['name','followers','avg_views','rate','created_at'];
     const sortCol = allowedSort.includes(sort) ? sort : 'created_at';
     const sortDir = order === 'asc' ? 'ASC' : 'DESC';
     const offset = (parseInt(page) - 1) * parseInt(limit);
@@ -67,22 +65,12 @@ router.post('/', async (req, res) => {
   try {
     const f = req.body;
     const result = await db.query(
-      `INSERT INTO influencers (name, ig_handle, ig_url, yt_channel, yt_url, li_handle, li_url,
-        niche, sub_niche, city, language,
-        ig_followers, ig_avg_likes, ig_avg_comments, ig_eng_rate,
-        yt_subscribers, yt_avg_views, li_followers,
-        rate_ig_reel, rate_ig_post, rate_ig_story, rate_yt_video, rate_yt_short, rate_li_post,
-        manager_name, manager_email, manager_phone, agency_name,
-        status, notes, tags)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
+      `INSERT INTO influencers (name, category, domain, platform, platform_link, followers, region,
+        avg_views, rate, deliverables, phone_number, manager_phone, language, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
        RETURNING *`,
-      [f.name, f.ig_handle, f.ig_url, f.yt_channel, f.yt_url, f.li_handle, f.li_url,
-       f.niche, f.sub_niche, f.city, f.language,
-       f.ig_followers||0, f.ig_avg_likes||0, f.ig_avg_comments||0, f.ig_eng_rate||0,
-       f.yt_subscribers||0, f.yt_avg_views||0, f.li_followers||0,
-       f.rate_ig_reel||0, f.rate_ig_post||0, f.rate_ig_story||0, f.rate_yt_video||0, f.rate_yt_short||0, f.rate_li_post||0,
-       f.manager_name, f.manager_email, f.manager_phone, f.agency_name,
-       f.status||'active', f.notes, f.tags||[]]
+      [f.name, f.category, f.domain, f.platform, f.platform_link, f.followers||0, f.region,
+       f.avg_views||0, f.rate||0, f.deliverables, f.phone_number, f.manager_phone, f.language, f.notes]
     );
     await db.query(`INSERT INTO activity_log (user_id, entity_type, entity_id, action) VALUES ($1,'influencer',$2,'created')`,
       [req.user.id, result.rows[0].id]);
@@ -95,21 +83,13 @@ router.put('/:id', async (req, res) => {
   try {
     const f = req.body;
     const result = await db.query(
-      `UPDATE influencers SET name=$1, ig_handle=$2, ig_url=$3, yt_channel=$4, yt_url=$5,
-        li_handle=$6, li_url=$7, niche=$8, sub_niche=$9, city=$10, language=$11,
-        ig_followers=$12, ig_avg_likes=$13, ig_avg_comments=$14, ig_eng_rate=$15,
-        yt_subscribers=$16, yt_avg_views=$17, li_followers=$18,
-        rate_ig_reel=$19, rate_ig_post=$20, rate_ig_story=$21, rate_yt_video=$22, rate_yt_short=$23, rate_li_post=$24,
-        manager_name=$25, manager_email=$26, manager_phone=$27, agency_name=$28,
-        status=$29, notes=$30, tags=$31, stats_last_updated=$32
-       WHERE id=$33 RETURNING *`,
-      [f.name, f.ig_handle, f.ig_url, f.yt_channel, f.yt_url, f.li_handle, f.li_url,
-       f.niche, f.sub_niche, f.city, f.language,
-       f.ig_followers||0, f.ig_avg_likes||0, f.ig_avg_comments||0, f.ig_eng_rate||0,
-       f.yt_subscribers||0, f.yt_avg_views||0, f.li_followers||0,
-       f.rate_ig_reel||0, f.rate_ig_post||0, f.rate_ig_story||0, f.rate_yt_video||0, f.rate_yt_short||0, f.rate_li_post||0,
-       f.manager_name, f.manager_email, f.manager_phone, f.agency_name,
-       f.status, f.notes, f.tags||[], f.stats_last_updated||null, req.params.id]
+      `UPDATE influencers SET name=$1, category=$2, domain=$3, platform=$4, platform_link=$5,
+        followers=$6, region=$7, avg_views=$8, rate=$9, deliverables=$10,
+        phone_number=$11, manager_phone=$12, language=$13, notes=$14
+       WHERE id=$15 RETURNING *`,
+      [f.name, f.category, f.domain, f.platform, f.platform_link, f.followers||0, f.region,
+       f.avg_views||0, f.rate||0, f.deliverables, f.phone_number, f.manager_phone, f.language, f.notes,
+       req.params.id]
     );
     if (!result.rows.length) return res.status(404).json({ error: 'Not found' });
     await db.query(`INSERT INTO activity_log (user_id, entity_type, entity_id, action, changes) VALUES ($1,'influencer',$2,'updated',$3)`,
@@ -126,10 +106,10 @@ router.delete('/:id', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// GET /api/influencers/meta/niches
-router.get('/meta/niches', async (req, res) => {
-  const result = await db.query(`SELECT DISTINCT niche FROM influencers WHERE niche IS NOT NULL ORDER BY niche`);
-  res.json(result.rows.map(r => r.niche));
+// GET /api/influencers/meta/domains
+router.get('/meta/domains', async (req, res) => {
+  const result = await db.query(`SELECT DISTINCT domain FROM influencers WHERE domain IS NOT NULL ORDER BY domain`);
+  res.json(result.rows.map(r => r.domain));
 });
 
 module.exports = router;
