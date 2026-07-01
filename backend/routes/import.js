@@ -9,18 +9,35 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 
 // Column name aliases — maps your spreadsheet headers to our DB fields
 const COL_MAP = {
+  // Name
   'name': 'name', 'influencer name': 'name', 'full name': 'name',
+  // Category / tier
   'category': 'category', 'tier': 'category',
-  'domain': 'domain', 'niche': 'domain', 'genre': 'domain',
-  'platform': 'platform',
-  'platform link': 'platform_link', 'link': 'platform_link', 'profile link': 'platform_link', 'url': 'platform_link',
-  'followers': 'followers', 'subscribers': 'followers',
+  // Domain / niche
+  'domain': 'domain', 'niche': 'domain', 'genre': 'domain', "domain's tg": 'domain',
+  // Platform
+  'platform': 'platform', 'sm platform': 'platform',
+  // Platform link — "SM Link", "Profile", "Link" are all common in real sheets
+  'platform link': 'platform_link', 'sm link': 'platform_link',
+  'profile link': 'platform_link', 'profile': 'platform_link',
+  'link': 'platform_link', 'url': 'platform_link',
+  // Followers — sheets often add a "(in count)" variant
+  'followers': 'followers', 'followers (in count)': 'followers',
+  'subscribers': 'followers', 'subscribers/followers': 'followers',
+  // Region
   'region': 'region', 'city': 'region', 'location': 'region',
+  // Average views
   'average views': 'avg_views', 'avg views': 'avg_views', 'avg. views': 'avg_views',
+  // Rate — "cost", "commercials" are common in real sheets
   'rate': 'rate', 'rates': 'rate', 'price': 'rate',
+  'cost': 'rate', 'cost for online session': 'rate',
+  'commercials': 'rate', 'commercials (inr)': 'rate',
+  // Deliverables
   'deliverables': 'deliverables', 'deliverable': 'deliverables',
+  // Phone
   'phone number': 'phone_number', 'phone': 'phone_number', 'contact': 'phone_number',
   'manager phone': 'manager_phone', 'manager contact': 'manager_phone',
+  // Language / notes
   'language': 'language',
   'notes': 'notes', 'remarks': 'notes',
 };
