@@ -48,9 +48,48 @@ function normalizeHeader(h) {
 
 function parseNum(v) {
   if (!v) return 0;
-  const s = v.toString().replace(/[₹,\s]/g, '');
+  const s = v.toString().trim().replace(/[₹,]/g, '');
+  // Handle K / M / B suffixes (e.g. "1.2M", "413K", "4.8 M")
+  const m = s.match(/^([\d.]+)\s*([KkMmBb]?)$/);
+  if (m) {
+    let n = parseFloat(m[1]);
+    const suffix = m[2].toUpperCase();
+    if (suffix === 'K') n *= 1_000;
+    else if (suffix === 'M') n *= 1_000_000;
+    else if (suffix === 'B') n *= 1_000_000_000;
+    return Math.round(n);
+  }
   const n = parseFloat(s);
-  return isNaN(n) ? 0 : n;
+  return isNaN(n) ? 0 : Math.round(n);
+}
+
+// Normalise platform value to the DB enum: YT | Instagram | LinkedIn
+function normalizePlatform(v) {
+  if (!v) return null;
+  const s = v.toString().trim().toLowerCase();
+  if (s === 'yt' || s === 'youtube' || s === 'you tube') return 'YT';
+  if (s === 'insta' || s === 'instagram' || s === 'ig') return 'Instagram';
+  if (s === 'linkedin' || s === 'li') return 'LinkedIn';
+  return v.toString().trim(); // pass through unknown values
+}
+
+// Normalise category value to the DB enum: nano | micro | macro | mega
+function normalizeCategory(v) {
+  if (!v) return null;
+  const s = v.toString().trim().toLowerCase();
+  if (s === 'nano') return 'nano';
+  if (s === 'micro') return 'micro';
+  if (s === 'macro') return 'macro';
+  if (s === 'mega') return 'mega';
+  // Derive from follower count if a number was accidentally put in category column
+  const n = parseNum(v);
+  if (n > 0) {
+    if (n < 10_000) return 'nano';
+    if (n < 100_000) return 'micro';
+    if (n < 1_000_000) return 'macro';
+    return 'mega';
+  }
+  return null;
 }
 
 // POST /api/import/preview — returns parsed rows without saving
@@ -72,12 +111,16 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       else unmapped.push(h);
     });
 
-    // Preview first 5 rows
+    // Preview first 5 rows (apply same normalizations as actual import)
     const preview = raw.slice(0, 5).map(row => {
       const mapped = {};
       Object.entries(row).forEach(([k, v]) => {
         const dbField = mappedHeaders[k];
-        if (dbField) mapped[dbField] = v;
+        if (!dbField) return;
+        if (['followers', 'avg_views', 'rate'].includes(dbField)) mapped[dbField] = parseNum(v);
+        else if (dbField === 'platform') mapped[dbField] = normalizePlatform(v);
+        else if (dbField === 'category') mapped[dbField] = normalizeCategory(v);
+        else mapped[dbField] = v;
       });
       return mapped;
     });
@@ -116,6 +159,8 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
       try {
         const numFields = ['followers', 'avg_views', 'rate'];
         numFields.forEach(field => { if (f[field] !== undefined) f[field] = parseNum(f[field]); });
+        if (f.platform !== undefined) f.platform = normalizePlatform(f.platform);
+        if (f.category !== undefined) f.category = normalizeCategory(f.category);
 
         // Upsert by (name, platform) — an influencer can have one row per platform
         const existing = await db.query(
