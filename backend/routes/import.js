@@ -92,9 +92,60 @@ function categoryFromFollowers(followers) {
   return 'mega';
 }
 
+// Parse a notes/remarks string and extract structured field values.
+// Only fills fields that are still blank — never overwrites explicit data.
+function extractFromNotes(notes) {
+  if (!notes) return {};
+  const s = notes.toString();
+  const extracted = {};
+
+  // --- Phone number (extract first so we can exclude from rate detection) ---
+  const phoneMatch = s.match(/(?:\+91[\s-]?)?[6-9]\d{9}/);
+  if (phoneMatch) extracted.phone_number = phoneMatch[0].replace(/\s|-/g, '');
+  // Strip phone digits so they don't pollute rate/follower extraction
+  const sNoPhone = phoneMatch ? s.replace(phoneMatch[0], '') : s;
+
+  // --- Rate / price ---
+  // First try to find an explicitly labelled amount (₹, INR, cost, rate, price)
+  const explicitRate = sNoPhone.match(/(?:₹|rs\.?\s*|inr\s*|rate[:\s]+|cost[:\s]+|price[:\s]+)([\d,]+\.?\d*\s*[KkMm]?)/i);
+  if (explicitRate) {
+    const n = parseNum(explicitRate[1]);
+    if (n >= 100) extracted.rate = n;
+  }
+  // Fallback: any K/M-suffixed number, or bare 4-7 digit number (rates; phone already stripped)
+  if (!extracted.rate) {
+    const allNums = [...sNoPhone.matchAll(/([\d,]+\.?\d*\s*[KkMm])/gi)].map(m => parseNum(m[1]));
+    const plainNums = [...sNoPhone.matchAll(/\b(\d{4,7})\b/g)].map(m => parseNum(m[1]));
+    const candidate = [...allNums, ...plainNums].find(n => n >= 1000);
+    if (candidate) extracted.rate = candidate;
+  }
+
+  // --- Deliverables ---
+  const deliverablePattern = /\d+\s*(?:insta\s*)?(?:reel|story|stories|post|short|video|yt\s*(?:long\s*)?video|yt\s*short|youtube\s*video)s?(?:\s*\+\s*\d*\s*(?:reel|story|stories|post|short|video|yt\s*short)s?)*/gi;
+  const delivMatch = s.match(deliverablePattern);
+  if (delivMatch) extracted.deliverables = delivMatch.join(' + ').trim();
+
+  // --- Platform (if mentioned explicitly in notes) ---
+  if (!extracted.platform) {
+    if (/\binstagram\b|\binsta\b|\big\b/i.test(s)) extracted.platform = 'Instagram';
+    else if (/\byoutube\b|\byt\b/i.test(s)) extracted.platform = 'YT';
+    else if (/\blinkedin\b/i.test(s)) extracted.platform = 'LinkedIn';
+  }
+
+  return extracted;
+}
+
 // Fill in blank fields by inferring from other available data in the row
 function fillInferred(f) {
-  // Derive platform from link if not provided
+  // Extract structured data buried in the notes field
+  if (f.notes) {
+    const fromNotes = extractFromNotes(f.notes);
+    if (!f.rate && fromNotes.rate) f.rate = fromNotes.rate;
+    if (!f.deliverables && fromNotes.deliverables) f.deliverables = fromNotes.deliverables;
+    if (!f.phone_number && fromNotes.phone_number) f.phone_number = fromNotes.phone_number;
+    if (!f.platform && fromNotes.platform) f.platform = fromNotes.platform;
+  }
+  // Derive platform from profile link if still not set
   if (!f.platform && f.platform_link) {
     f.platform = inferPlatformFromUrl(f.platform_link);
   }
