@@ -73,6 +73,38 @@ function normalizePlatform(v) {
   return v.toString().trim(); // pass through unknown values
 }
 
+// Infer platform from a profile URL when no platform column is present
+function inferPlatformFromUrl(url) {
+  if (!url) return null;
+  const s = url.toString().toLowerCase();
+  if (s.includes('instagram.com')) return 'Instagram';
+  if (s.includes('youtube.com') || s.includes('youtu.be')) return 'YT';
+  if (s.includes('linkedin.com')) return 'LinkedIn';
+  return null;
+}
+
+// Derive category tier from follower count
+function categoryFromFollowers(followers) {
+  if (!followers || followers <= 0) return null;
+  if (followers < 10_000) return 'nano';
+  if (followers < 100_000) return 'micro';
+  if (followers < 1_000_000) return 'macro';
+  return 'mega';
+}
+
+// Fill in blank fields by inferring from other available data in the row
+function fillInferred(f) {
+  // Derive platform from link if not provided
+  if (!f.platform && f.platform_link) {
+    f.platform = inferPlatformFromUrl(f.platform_link);
+  }
+  // Derive category from followers if not provided
+  if (!f.category && f.followers) {
+    f.category = categoryFromFollowers(f.followers);
+  }
+  return f;
+}
+
 // Normalise category value to the DB enum: nano | micro | macro | mega
 function normalizeCategory(v) {
   if (!v) return null;
@@ -122,7 +154,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
         else if (dbField === 'category') mapped[dbField] = normalizeCategory(v);
         else mapped[dbField] = v;
       });
-      return mapped;
+      return fillInferred(mapped);
     });
 
     res.json({ total_rows: raw.length, mapped_headers: mappedHeaders, unmapped_headers: unmapped, preview });
@@ -161,6 +193,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
         numFields.forEach(field => { if (f[field] !== undefined) f[field] = parseNum(f[field]); });
         if (f.platform !== undefined) f.platform = normalizePlatform(f.platform);
         if (f.category !== undefined) f.category = normalizeCategory(f.category);
+        fillInferred(f);
 
         // Upsert by (name, platform) — an influencer can have one row per platform
         const existing = await db.query(
