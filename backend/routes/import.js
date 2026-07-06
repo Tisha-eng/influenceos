@@ -48,9 +48,131 @@ function normalizeHeader(h) {
 
 function parseNum(v) {
   if (!v) return 0;
-  const s = v.toString().replace(/[₹,\s]/g, '');
+  const s = v.toString().trim().replace(/[₹,]/g, '');
+  // Handle K / M / B suffixes (e.g. "1.2M", "413K", "4.8 M")
+  const m = s.match(/^([\d.]+)\s*([KkMmBb]?)$/);
+  if (m) {
+    let n = parseFloat(m[1]);
+    const suffix = m[2].toUpperCase();
+    if (suffix === 'K') n *= 1_000;
+    else if (suffix === 'M') n *= 1_000_000;
+    else if (suffix === 'B') n *= 1_000_000_000;
+    return Math.round(n);
+  }
   const n = parseFloat(s);
-  return isNaN(n) ? 0 : n;
+  return isNaN(n) ? 0 : Math.round(n);
+}
+
+// Normalise platform value to the DB enum: YT | Instagram | LinkedIn
+function normalizePlatform(v) {
+  if (!v) return null;
+  const s = v.toString().trim().toLowerCase();
+  if (s === 'yt' || s === 'youtube' || s === 'you tube') return 'YT';
+  if (s === 'insta' || s === 'instagram' || s === 'ig') return 'Instagram';
+  if (s === 'linkedin' || s === 'li') return 'LinkedIn';
+  return v.toString().trim(); // pass through unknown values
+}
+
+// Infer platform from a profile URL when no platform column is present
+function inferPlatformFromUrl(url) {
+  if (!url) return null;
+  const s = url.toString().toLowerCase();
+  if (s.includes('instagram.com')) return 'Instagram';
+  if (s.includes('youtube.com') || s.includes('youtu.be')) return 'YT';
+  if (s.includes('linkedin.com')) return 'LinkedIn';
+  return null;
+}
+
+// Derive category tier from follower count
+function categoryFromFollowers(followers) {
+  if (!followers || followers <= 0) return null;
+  if (followers < 10_000) return 'nano';
+  if (followers < 100_000) return 'micro';
+  if (followers < 1_000_000) return 'macro';
+  return 'mega';
+}
+
+// Parse a notes/remarks string and extract structured field values.
+// Only fills fields that are still blank — never overwrites explicit data.
+function extractFromNotes(notes) {
+  if (!notes) return {};
+  const s = notes.toString();
+  const extracted = {};
+
+  // --- Phone number (extract first so we can exclude from rate detection) ---
+  const phoneMatch = s.match(/(?:\+91[\s-]?)?[6-9]\d{9}/);
+  if (phoneMatch) extracted.phone_number = phoneMatch[0].replace(/\s|-/g, '');
+  // Strip phone digits so they don't pollute rate/follower extraction
+  const sNoPhone = phoneMatch ? s.replace(phoneMatch[0], '') : s;
+
+  // --- Rate / price ---
+  // First try to find an explicitly labelled amount (₹, INR, cost, rate, price)
+  const explicitRate = sNoPhone.match(/(?:₹|rs\.?\s*|inr\s*|rate[:\s]+|cost[:\s]+|price[:\s]+)([\d,]+\.?\d*\s*[KkMm]?)/i);
+  if (explicitRate) {
+    const n = parseNum(explicitRate[1]);
+    if (n >= 100) extracted.rate = n;
+  }
+  // Fallback: any K/M-suffixed number, or bare 4-7 digit number (rates; phone already stripped)
+  if (!extracted.rate) {
+    const allNums = [...sNoPhone.matchAll(/([\d,]+\.?\d*\s*[KkMm])/gi)].map(m => parseNum(m[1]));
+    const plainNums = [...sNoPhone.matchAll(/\b(\d{4,7})\b/g)].map(m => parseNum(m[1]));
+    const candidate = [...allNums, ...plainNums].find(n => n >= 1000);
+    if (candidate) extracted.rate = candidate;
+  }
+
+  // --- Deliverables ---
+  const deliverablePattern = /\d+\s*(?:insta\s*)?(?:reel|story|stories|post|short|video|yt\s*(?:long\s*)?video|yt\s*short|youtube\s*video)s?(?:\s*\+\s*\d*\s*(?:reel|story|stories|post|short|video|yt\s*short)s?)*/gi;
+  const delivMatch = s.match(deliverablePattern);
+  if (delivMatch) extracted.deliverables = delivMatch.join(' + ').trim();
+
+  // --- Platform (if mentioned explicitly in notes) ---
+  if (!extracted.platform) {
+    if (/\binstagram\b|\binsta\b|\big\b/i.test(s)) extracted.platform = 'Instagram';
+    else if (/\byoutube\b|\byt\b/i.test(s)) extracted.platform = 'YT';
+    else if (/\blinkedin\b/i.test(s)) extracted.platform = 'LinkedIn';
+  }
+
+  return extracted;
+}
+
+// Fill in blank fields by inferring from other available data in the row
+function fillInferred(f) {
+  // Extract structured data buried in the notes field
+  if (f.notes) {
+    const fromNotes = extractFromNotes(f.notes);
+    if (!f.rate && fromNotes.rate) f.rate = fromNotes.rate;
+    if (!f.deliverables && fromNotes.deliverables) f.deliverables = fromNotes.deliverables;
+    if (!f.phone_number && fromNotes.phone_number) f.phone_number = fromNotes.phone_number;
+    if (!f.platform && fromNotes.platform) f.platform = fromNotes.platform;
+  }
+  // Derive platform from profile link if still not set
+  if (!f.platform && f.platform_link) {
+    f.platform = inferPlatformFromUrl(f.platform_link);
+  }
+  // Derive category from followers if not provided
+  if (!f.category && f.followers) {
+    f.category = categoryFromFollowers(f.followers);
+  }
+  return f;
+}
+
+// Normalise category value to the DB enum: nano | micro | macro | mega
+function normalizeCategory(v) {
+  if (!v) return null;
+  const s = v.toString().trim().toLowerCase();
+  if (s === 'nano') return 'nano';
+  if (s === 'micro') return 'micro';
+  if (s === 'macro') return 'macro';
+  if (s === 'mega') return 'mega';
+  // Derive from follower count if a number was accidentally put in category column
+  const n = parseNum(v);
+  if (n > 0) {
+    if (n < 10_000) return 'nano';
+    if (n < 100_000) return 'micro';
+    if (n < 1_000_000) return 'macro';
+    return 'mega';
+  }
+  return null;
 }
 
 // POST /api/import/preview — returns parsed rows without saving
@@ -72,14 +194,18 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       else unmapped.push(h);
     });
 
-    // Preview first 5 rows
+    // Preview first 5 rows (apply same normalizations as actual import)
     const preview = raw.slice(0, 5).map(row => {
       const mapped = {};
       Object.entries(row).forEach(([k, v]) => {
         const dbField = mappedHeaders[k];
-        if (dbField) mapped[dbField] = v;
+        if (!dbField) return;
+        if (['followers', 'avg_views', 'rate'].includes(dbField)) mapped[dbField] = parseNum(v);
+        else if (dbField === 'platform') mapped[dbField] = normalizePlatform(v);
+        else if (dbField === 'category') mapped[dbField] = normalizeCategory(v);
+        else mapped[dbField] = v;
       });
-      return mapped;
+      return fillInferred(mapped);
     });
 
     res.json({ total_rows: raw.length, mapped_headers: mappedHeaders, unmapped_headers: unmapped, preview });
@@ -116,6 +242,9 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
       try {
         const numFields = ['followers', 'avg_views', 'rate'];
         numFields.forEach(field => { if (f[field] !== undefined) f[field] = parseNum(f[field]); });
+        if (f.platform !== undefined) f.platform = normalizePlatform(f.platform);
+        if (f.category !== undefined) f.category = normalizeCategory(f.category);
+        fillInferred(f);
 
         // Upsert by (name, platform) — an influencer can have one row per platform
         const existing = await db.query(
