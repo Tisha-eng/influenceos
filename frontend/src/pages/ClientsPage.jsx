@@ -1,6 +1,7 @@
 // ClientsPage.jsx
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import { clients as clientApi } from '../lib/api';
 import { PageHeader, Card, Badge, Btn, Input, Modal, fmtINR } from '../components/ui';
 import { Plus, Building2 } from 'lucide-react';
@@ -9,6 +10,7 @@ import toast from 'react-hot-toast';
 const EMPTY = { name: '', industry: '', contact_name: '', contact_email: '', contact_phone: '', notes: '' };
 
 export function ClientsPage() {
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY);
@@ -30,7 +32,7 @@ export function ClientsPage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 }}>
         {isLoading && <div style={{ color: '#aaa' }}>Loading…</div>}
         {clients.map(c => (
-          <Card key={c.id}>
+          <Card key={c.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/clients/${c.id}`)}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 12 }}>
               <div style={{ width: 36, height: 36, borderRadius: 8, background: '#eef2ff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Building2 size={18} color="#4f46e5" />
