@@ -46,6 +46,22 @@ function normalizeHeader(h) {
   return h ? h.toString().toLowerCase().trim() : '';
 }
 
+// Fuzzy-match a header against existing COL_MAP keys.
+// Returns the mapped DB field if any COL_MAP key is fully contained
+// within the header string (longest match wins), otherwise null.
+function fuzzyMapHeader(norm) {
+  if (!norm) return null;
+  let best = null;
+  let bestLen = 0;
+  for (const key of Object.keys(COL_MAP)) {
+    if (norm.includes(key) && key.length > bestLen) {
+      best = COL_MAP[key];
+      bestLen = key.length;
+    }
+  }
+  return best;
+}
+
 function parseNum(v) {
   if (!v) return 0;
   const s = v.toString().trim().replace(/[₹,]/g, '');
@@ -190,7 +206,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const unmapped = [];
     headers.forEach(h => {
       const norm = normalizeHeader(h);
-      if (COL_MAP[norm]) mappedHeaders[h] = COL_MAP[norm];
+      const dbField = COL_MAP[norm] || fuzzyMapHeader(norm);
+      if (dbField) mappedHeaders[h] = dbField;
       else unmapped.push(h);
     });
 
@@ -224,7 +241,8 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
     const mappedHeaders = {};
     headers.forEach(h => {
       const norm = normalizeHeader(h);
-      if (COL_MAP[norm]) mappedHeaders[h] = COL_MAP[norm];
+      const dbField = COL_MAP[norm] || fuzzyMapHeader(norm);
+      if (dbField) mappedHeaders[h] = dbField;
     });
 
     let inserted = 0, updated = 0, errors = [];
@@ -246,25 +264,34 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
         if (f.category !== undefined) f.category = normalizeCategory(f.category);
         fillInferred(f);
 
-        // Upsert by (name, platform) — an influencer can have one row per platform
+        // Upsert by (name, platform) — an influencer can have one row per platform.
+        // Match on IS NOT DISTINCT FROM so NULL platform matches NULL correctly.
         const existing = await db.query(
-          `SELECT id FROM influencers WHERE name ILIKE $1 AND platform = $2`,
-          [f.name, f.platform || '']
+          `SELECT id FROM influencers WHERE name ILIKE $1 AND platform IS NOT DISTINCT FROM $2`,
+          [f.name, f.platform || null]
         );
 
         if (existing.rows.length) {
           await db.query(
-            `UPDATE influencers SET name=$1, category=COALESCE(NULLIF($2,''),category),
-              domain=COALESCE(NULLIF($3,''),domain), platform_link=COALESCE(NULLIF($4,''),platform_link),
-              followers=COALESCE(NULLIF($5,0),followers), region=COALESCE(NULLIF($6,''),region),
-              avg_views=COALESCE(NULLIF($7,0),avg_views), rate=COALESCE(NULLIF($8,0),rate),
-              deliverables=COALESCE(NULLIF($9,''),deliverables), phone_number=COALESCE(NULLIF($10,''),phone_number),
-              manager_phone=COALESCE(NULLIF($11,''),manager_phone), language=COALESCE(NULLIF($12,''),language),
-              notes=COALESCE(NULLIF($13,''),notes)
-             WHERE id=$14`,
-            [f.name, f.category||'', f.domain||'', f.platform_link||'', f.followers||0, f.region||'',
-             f.avg_views||0, f.rate||0, f.deliverables||'', f.phone_number||'', f.manager_phone||'',
-             f.language||'', f.notes||'', existing.rows[0].id]
+            `UPDATE influencers SET name=$1,
+              category=COALESCE(NULLIF($2,''),category),
+              domain=COALESCE(NULLIF($3,''),domain),
+              platform=COALESCE($4,platform),
+              platform_link=COALESCE(NULLIF($5,''),platform_link),
+              followers=COALESCE(NULLIF($6,0),followers),
+              region=COALESCE(NULLIF($7,''),region),
+              avg_views=COALESCE(NULLIF($8,0),avg_views),
+              rate=COALESCE(NULLIF($9,0),rate),
+              deliverables=COALESCE(NULLIF($10,''),deliverables),
+              phone_number=COALESCE(NULLIF($11,''),phone_number),
+              manager_phone=COALESCE(NULLIF($12,''),manager_phone),
+              language=COALESCE(NULLIF($13,''),language),
+              notes=COALESCE(NULLIF($14,''),notes)
+             WHERE id=$15`,
+            [f.name, f.category||'', f.domain||'', f.platform||null, f.platform_link||'',
+             f.followers||0, f.region||'', f.avg_views||0, f.rate||0, f.deliverables||'',
+             f.phone_number||'', f.manager_phone||'', f.language||'', f.notes||'',
+             existing.rows[0].id]
           );
           updated++;
         } else {

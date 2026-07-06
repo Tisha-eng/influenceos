@@ -25,10 +25,10 @@ export default function DashboardPage() {
 
       {/* Stat row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 24 }}>
-        <StatCard label="Total Influencers" value={fmtNum(data.influencers?.total)} sub={`${data.influencers?.unique_people} unique people`} color="#4f46e5" />
-        <StatCard label="Active Campaigns" value={data.campaigns?.active} sub={`${data.campaigns?.planning} in planning`} color="#0891b2" />
-        <StatCard label="Pending Payments" value={fmtINR(data.payments?.pending)} sub={`${data.overdue_payments} overdue`} color={parseInt(data.overdue_payments) > 0 ? '#dc2626' : '#16a34a'} />
-        <StatCard label="Total Paid" value={fmtINR(data.payments?.paid)} sub="all time" color="#16a34a" />
+        <StatCard label="Total Influencers" value={fmtNum(data.influencers?.total)} sub={`${data.influencers?.unique_people} unique people`} color="#4f46e5" onClick={() => navigate('/influencers')} />
+        <StatCard label="Active Campaigns" value={data.campaigns?.active} sub={`${data.campaigns?.planning} in planning`} color="#0891b2" onClick={() => navigate('/campaigns')} />
+        <StatCard label="Pending Payments" value={fmtINR(data.payments?.pending)} sub={`${data.overdue_payments} overdue`} color={parseInt(data.overdue_payments) > 0 ? '#dc2626' : '#16a34a'} onClick={() => navigate('/payments')} />
+        <StatCard label="Total Paid" value={fmtINR(data.payments?.paid)} sub="all time" color="#16a34a" onClick={() => navigate('/payments')} />
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>

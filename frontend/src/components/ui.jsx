@@ -1,7 +1,7 @@
 // Reusable UI primitives
 
-export function Card({ children, style = {} }) {
-  return <div style={{ background: '#fff', border: '1px solid #e8e8e6', borderRadius: 10, padding: '16px 18px', ...style }}>{children}</div>;
+export function Card({ children, style = {}, onClick }) {
+  return <div onClick={onClick} style={{ background: '#fff', border: '1px solid #e8e8e6', borderRadius: 10, padding: '16px 18px', ...style }}>{children}</div>;
 }
 
 export function Badge({ label, color = 'gray' }) {
@@ -85,9 +85,9 @@ export function PageHeader({ title, subtitle, action }) {
   );
 }
 
-export function StatCard({ label, value, sub, color = '#4f46e5' }) {
+export function StatCard({ label, value, sub, color = '#4f46e5', onClick }) {
   return (
-    <Card>
+    <Card style={{ cursor: onClick ? 'pointer' : 'default' }} onClick={onClick}>
       <div style={{ fontSize: 11, color: '#888', fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>{label}</div>
       <div style={{ fontSize: 26, fontWeight: 600, color, marginBottom: 2 }}>{value}</div>
       {sub && <div style={{ fontSize: 12, color: '#888' }}>{sub}</div>}
