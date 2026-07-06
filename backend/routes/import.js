@@ -22,7 +22,7 @@ const COL_MAP = {
   'profile link': 'platform_link', 'profile': 'platform_link',
   'link': 'platform_link', 'url': 'platform_link',
   // Followers — sheets often add a "(in count)" variant
-  'followers': 'followers', 'followers (in count)': 'followers', 'followers in count': 'followers',
+  'followers': 'followers', 'followers (in count)': 'followers',
   'subscribers': 'followers', 'subscribers/followers': 'followers',
   // Region
   'region': 'region', 'city': 'region', 'location': 'region',
@@ -44,6 +44,22 @@ const COL_MAP = {
 
 function normalizeHeader(h) {
   return h ? h.toString().toLowerCase().trim() : '';
+}
+
+// Fuzzy-match a header against existing COL_MAP keys.
+// Returns the mapped DB field if any COL_MAP key is fully contained
+// within the header string (longest match wins), otherwise null.
+function fuzzyMapHeader(norm) {
+  if (!norm) return null;
+  let best = null;
+  let bestLen = 0;
+  for (const key of Object.keys(COL_MAP)) {
+    if (norm.includes(key) && key.length > bestLen) {
+      best = COL_MAP[key];
+      bestLen = key.length;
+    }
+  }
+  return best;
 }
 
 function parseNum(v) {
@@ -190,7 +206,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const unmapped = [];
     headers.forEach(h => {
       const norm = normalizeHeader(h);
-      if (COL_MAP[norm]) mappedHeaders[h] = COL_MAP[norm];
+      const dbField = COL_MAP[norm] || fuzzyMapHeader(norm);
+      if (dbField) mappedHeaders[h] = dbField;
       else unmapped.push(h);
     });
 
@@ -224,7 +241,8 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
     const mappedHeaders = {};
     headers.forEach(h => {
       const norm = normalizeHeader(h);
-      if (COL_MAP[norm]) mappedHeaders[h] = COL_MAP[norm];
+      const dbField = COL_MAP[norm] || fuzzyMapHeader(norm);
+      if (dbField) mappedHeaders[h] = dbField;
     });
 
     let inserted = 0, updated = 0, errors = [];
