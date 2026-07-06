@@ -50,7 +50,7 @@ export default function ClientDetailPage() {
           </div>
           <div>
             <h1 style={{ fontSize: 22, fontWeight: 600, margin: 0 }}>{client.name}</h1>
-            <div style={{ fontSize: 13, color: '#888', marginTop: 2 }}>{client.industry || 'No industry'}</div>
+            <div style={{ fontSize: 13, color: '#888', marginTop: 2 }}>Education</div>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -67,7 +67,6 @@ export default function ClientDetailPage() {
         <Card>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Details</div>
           <Row label="Company Name" value={client.name} field="name" />
-          <Row label="Industry" value={client.industry} field="industry" />
         </Card>
 
         <Card>

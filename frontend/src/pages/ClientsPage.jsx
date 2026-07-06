@@ -7,7 +7,7 @@ import { PageHeader, Card, Badge, Btn, Input, Modal, fmtINR } from '../component
 import { Plus, Building2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-const EMPTY = { name: '', industry: '', contact_name: '', contact_email: '', contact_phone: '', notes: '' };
+const EMPTY = { name: '', contact_name: '', contact_email: '', contact_phone: '', notes: '' };
 
 export function ClientsPage() {
   const navigate = useNavigate();
@@ -39,7 +39,7 @@ export function ClientsPage() {
               </div>
               <div>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{c.name}</div>
-                <div style={{ fontSize: 12, color: '#888' }}>{c.industry || 'No industry'}</div>
+                <div style={{ fontSize: 12, color: '#888' }}>Education</div>
               </div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12, color: '#666' }}>
@@ -61,7 +61,6 @@ export function ClientsPage() {
         <Modal title="Add Client" onClose={() => setShowForm(false)}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <Input label="Company Name *" value={form.name} onChange={f('name')} placeholder="Fabindia" />
-            <Input label="Industry" value={form.industry} onChange={f('industry')} placeholder="Apparel, FMCG, Tech…" />
             <Input label="Contact Person" value={form.contact_name} onChange={f('contact_name')} />
             <Input label="Contact Email" value={form.contact_email} onChange={f('contact_email')} type="email" />
             <Input label="Contact Phone" value={form.contact_phone} onChange={f('contact_phone')} />
