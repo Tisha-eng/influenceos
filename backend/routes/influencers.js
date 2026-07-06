@@ -16,8 +16,8 @@ router.get('/', async (req, res) => {
       conditions.push(`(name ILIKE $${p} OR domain ILIKE $${p})`);
       params.push(`%${search}%`); p++;
     }
-    if (category) { conditions.push(`category = $${p}`); params.push(category); p++; }
-    if (platform) { conditions.push(`platform = $${p}`); params.push(platform); p++; }
+    if (category) { conditions.push(`category ILIKE $${p}`); params.push(category); p++; }
+    if (platform) { conditions.push(`platform ILIKE $${p}`); params.push(platform); p++; }
     if (region) { conditions.push(`region = $${p}`); params.push(region); p++; }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
