@@ -22,7 +22,7 @@ const COL_MAP = {
   'profile link': 'platform_link', 'profile': 'platform_link',
   'link': 'platform_link', 'url': 'platform_link',
   // Followers — sheets often add a "(in count)" variant
-  'followers': 'followers', 'followers (in count)': 'followers',
+  'followers': 'followers', 'followers (in count)': 'followers', 'followers in count': 'followers',
   'subscribers': 'followers', 'subscribers/followers': 'followers',
   // Region
   'region': 'region', 'city': 'region', 'location': 'region',
