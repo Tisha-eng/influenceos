@@ -54,6 +54,8 @@ export const clients = {
 export const payments = {
   list: (params) => api.get('/payments', { params }),
   update: (id, data) => api.put(`/payments/${id}`, data),
+  uploadInvoice: (id, file) => { const fd = new FormData(); fd.append('invoice', file); return api.post(`/payments/${id}/invoice`, fd); },
+  invoiceUrl: (id) => `${process.env.REACT_APP_API_URL || '/api'}/payments/${id}/invoice`,
 };
 export const dashboard = { get: () => api.get('/dashboard') };
 export const importApi = {
