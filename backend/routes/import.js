@@ -35,7 +35,7 @@ const COL_MAP = {
   // Deliverables
   'deliverables': 'deliverables', 'deliverable': 'deliverables',
   // Phone
-  'phone number': 'phone_number', 'phone': 'phone_number', 'contact': 'phone_number',
+  'phone number': 'phone_number', 'phone': 'phone_number', 'contact': 'phone_number', 'mobile number': 'phone_number', 'mobile': 'phone_number',
   'manager phone': 'manager_phone', 'manager contact': 'manager_phone',
   // Language / notes
   'language': 'language',

@@ -112,4 +112,82 @@ router.get('/meta/domains', async (req, res) => {
   res.json(result.rows.map(r => r.domain));
 });
 
+// Extract a YouTube channel identifier and type from a profile URL
+function parseYouTubeUrl(url) {
+  if (!url) return null;
+  try {
+    const u = new URL(url.startsWith('http') ? url : `https://${url}`);
+    const path = u.pathname.replace(/\/$/, '');
+    // /@handle or /handle starting with @
+    const handleMatch = path.match(/^\/@?(.+)$/);
+    if (path.startsWith('/@') || (u.hostname.includes('youtube') && path.match(/^\/@/))) {
+      return { type: 'handle', value: `@${path.replace(/^\/@?/, '')}` };
+    }
+    // /channel/UCxxxxxx
+    const channelMatch = path.match(/^\/channel\/(UC[\w-]+)/);
+    if (channelMatch) return { type: 'id', value: channelMatch[1] };
+    // /c/name or /user/name
+    const cMatch = path.match(/^\/(?:c|user)\/(.+)/);
+    if (cMatch) return { type: 'username', value: cMatch[1] };
+    // bare handle after @
+    if (path.match(/^\/@/)) return { type: 'handle', value: path.replace(/^\//, '') };
+    // fallback: treat last path segment as handle
+    const last = path.split('/').filter(Boolean).pop();
+    if (last) return { type: 'handle', value: last.startsWith('@') ? last : `@${last}` };
+  } catch {}
+  return null;
+}
+
+// POST /api/influencers/:id/refresh-stats — fetch live stats from YouTube
+router.post('/:id/refresh-stats', async (req, res) => {
+  try {
+    const row = await db.query('SELECT * FROM influencers WHERE id=$1', [req.params.id]);
+    if (!row.rows.length) return res.status(404).json({ error: 'Not found' });
+    const inf = row.rows[0];
+
+    if (inf.platform === 'Instagram') {
+      return res.json({ skipped: true, reason: 'instagram_oauth_required',
+        message: 'Instagram requires the influencer to connect their own account via OAuth. Stats must be entered manually.' });
+    }
+
+    if (inf.platform !== 'YT') {
+      return res.json({ skipped: true, reason: 'unsupported_platform',
+        message: `Auto-refresh is not supported for ${inf.platform || 'this platform'}.` });
+    }
+
+    const apiKey = process.env.YOUTUBE_API_KEY;
+    if (!apiKey) return res.status(500).json({ error: 'YOUTUBE_API_KEY not configured on the server' });
+
+    const parsed = parseYouTubeUrl(inf.platform_link);
+    if (!parsed) return res.status(400).json({ error: 'Could not parse YouTube channel URL' });
+
+    // Build YouTube API request
+    let ytUrl;
+    const base = 'https://www.googleapis.com/youtube/v3/channels';
+    const parts = 'part=statistics,contentDetails';
+    if (parsed.type === 'handle') ytUrl = `${base}?${parts}&forHandle=${encodeURIComponent(parsed.value)}&key=${apiKey}`;
+    else if (parsed.type === 'id') ytUrl = `${base}?${parts}&id=${encodeURIComponent(parsed.value)}&key=${apiKey}`;
+    else ytUrl = `${base}?${parts}&forUsername=${encodeURIComponent(parsed.value)}&key=${apiKey}`;
+
+    const ytRes = await fetch(ytUrl);
+    if (!ytRes.ok) return res.status(502).json({ error: `YouTube API error: ${ytRes.status}` });
+    const ytData = await ytRes.json();
+
+    if (!ytData.items?.length) return res.status(404).json({ error: 'YouTube channel not found. Check the profile URL.' });
+
+    const stats = ytData.items[0].statistics;
+    const subscribers = parseInt(stats.subscriberCount || 0);
+    const totalViews = parseInt(stats.viewCount || 0);
+    const videoCount = parseInt(stats.videoCount || 1);
+    const avgViews = videoCount > 0 ? Math.round(totalViews / videoCount) : 0;
+
+    await db.query(
+      `UPDATE influencers SET followers=$1, avg_views=$2 WHERE id=$3`,
+      [subscribers, avgViews, req.params.id]
+    );
+
+    res.json({ updated: true, followers: subscribers, avg_views: avgViews, video_count: videoCount });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 module.exports = router;

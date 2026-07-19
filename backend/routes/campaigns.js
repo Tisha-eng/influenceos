@@ -58,12 +58,13 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const f = req.body;
+    const intOrNull = v => (v === '' || v === null || v === undefined) ? null : parseInt(v);
     const result = await db.query(
       `INSERT INTO campaigns (client_id, name, brief, platform, content_type, budget_total,
         start_date, end_date, status, goal_reach, goal_eng_rate, notes, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
       [f.client_id, f.name, f.brief, f.platform, f.content_type, f.budget_total||0,
-       f.start_date, f.end_date, f.status||'planning', f.goal_reach, f.goal_eng_rate, f.notes, req.user.id]
+       f.start_date||null, f.end_date||null, f.status||'planning', intOrNull(f.goal_reach), intOrNull(f.goal_eng_rate), f.notes, req.user.id]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -73,14 +74,15 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   try {
     const f = req.body;
+    const intOrNull = v => (v === '' || v === null || v === undefined) ? null : parseInt(v);
     const result = await db.query(
       `UPDATE campaigns SET client_id=$1, name=$2, brief=$3, platform=$4, content_type=$5,
         budget_total=$6, budget_spent=$7, start_date=$8, end_date=$9, status=$10,
         goal_reach=$11, goal_eng_rate=$12, actual_reach=$13, actual_eng_rate=$14, notes=$15
        WHERE id=$16 RETURNING *`,
       [f.client_id, f.name, f.brief, f.platform, f.content_type,
-       f.budget_total||0, f.budget_spent||0, f.start_date, f.end_date, f.status,
-       f.goal_reach, f.goal_eng_rate, f.actual_reach, f.actual_eng_rate, f.notes, req.params.id]
+       f.budget_total||0, f.budget_spent||0, f.start_date||null, f.end_date||null, f.status,
+       intOrNull(f.goal_reach), intOrNull(f.goal_eng_rate), intOrNull(f.actual_reach), intOrNull(f.actual_eng_rate), f.notes, req.params.id]
     );
     res.json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }

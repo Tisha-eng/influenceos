@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { influencers as infApi } from '../lib/api';
 import { Card, Badge, Btn, Select, statusColor, fmtNum, fmtINR } from '../components/ui';
-import { ArrowLeft, Edit2, Save, X } from 'lucide-react';
+import { ArrowLeft, Edit2, Save, X, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const CATEGORIES = ['nano', 'micro', 'macro', 'mega'];
@@ -24,7 +24,25 @@ export default function InfluencerDetailPage() {
     onError: (e) => toast.error(e),
   });
 
+  const refreshMut = useMutation({
+    mutationFn: () => infApi.refreshStats(id),
+    onSuccess: (data) => {
+      if (data.skipped) { toast(data.message, { icon: 'ℹ️' }); return; }
+      qc.invalidateQueries(['influencer', id]);
+      toast.success(`Stats updated — ${fmtNum(data.followers)} subscribers, ${fmtNum(data.avg_views)} avg views`);
+    },
+    onError: (e) => toast.error(typeof e === 'string' ? e : 'Failed to fetch stats'),
+  });
+
   if (isLoading) return <div style={{ color: '#888', padding: 40 }}>Loading…</div>;
+
+  // inject spin keyframe once
+  if (!document.getElementById('spin-style')) {
+    const s = document.createElement('style');
+    s.id = 'spin-style';
+    s.textContent = '@keyframes spin { to { transform: rotate(360deg); } }';
+    document.head.appendChild(s);
+  }
   if (!inf) return <div style={{ color: '#888', padding: 40 }}>Not found.</div>;
 
   const startEdit = () => { setForm({ ...inf }); setEditing(true); };
@@ -58,6 +76,13 @@ export default function InfluencerDetailPage() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
+          {(inf.platform === 'YT' || inf.platform === 'Instagram') && !editing && (
+            <Btn onClick={() => refreshMut.mutate()} disabled={refreshMut.isPending}
+              title={inf.platform === 'Instagram' ? 'Instagram requires manual entry' : 'Fetch latest stats from YouTube'}>
+              <RefreshCw size={14} style={{ animation: refreshMut.isPending ? 'spin 1s linear infinite' : 'none' }} />
+              {refreshMut.isPending ? 'Fetching…' : 'Refresh Stats'}
+            </Btn>
+          )}
           {editing ? (
             <>
               <Btn onClick={() => setEditing(false)}><X size={14} /> Cancel</Btn>

@@ -1,14 +1,20 @@
 // PaymentsPage.jsx
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { payments as payApi } from '../lib/api';
-import { PageHeader, Badge, Btn, statusColor, fmtINR } from '../components/ui';
+import { PageHeader, statusColor, fmtINR } from '../components/ui';
+import { Upload, FileText, ExternalLink } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export function PaymentsPage() {
   const qc = useQueryClient();
   const [filter, setFilter] = useState('');
-  const { data: payments = [], isLoading } = useQuery({ queryKey: ['payments', filter], queryFn: () => payApi.list(filter ? { status: filter } : {}) });
+  const fileInputRefs = useRef({});
+
+  const { data: payments = [], isLoading } = useQuery({
+    queryKey: ['payments', filter],
+    queryFn: () => payApi.list(filter ? { status: filter } : {}),
+  });
 
   const updateMut = useMutation({
     mutationFn: ({ id, data }) => payApi.update(id, data),
@@ -16,8 +22,20 @@ export function PaymentsPage() {
     onError: e => toast.error(e),
   });
 
+  const invoiceMut = useMutation({
+    mutationFn: ({ id, file }) => payApi.uploadInvoice(id, file),
+    onSuccess: () => { qc.invalidateQueries(['payments']); toast.success('Invoice uploaded'); },
+    onError: e => toast.error(typeof e === 'string' ? e : 'Upload failed'),
+  });
+
   const markPaid = (p) => {
     updateMut.mutate({ id: p.id, data: { status: 'paid', paid_date: new Date().toISOString().split('T')[0] } });
+  };
+
+  const handleInvoiceUpload = (p, file) => {
+    if (!file) return;
+    if (file.type !== 'application/pdf') { toast.error('Only PDF files accepted'); return; }
+    invoiceMut.mutate({ id: p.id, file });
   };
 
   const totalPending = payments.filter(p => p.status === 'pending').reduce((s, p) => s + parseInt(p.amount || 0), 0);
@@ -55,14 +73,14 @@ export function PaymentsPage() {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead>
             <tr style={{ background: '#fafaf9' }}>
-              {['Influencer', 'Campaign', 'Amount', 'Status', 'Due Date', 'Paid Date', 'Actions'].map(h => (
-                <th key={h} style={{ padding: '10px 14px', textAlign: 'left', fontSize: 11, fontWeight: 500, color: '#888', borderBottom: '1px solid #e8e8e6', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{h}</th>
+              {['Influencer', 'Campaign', 'Amount', 'Status', 'Invoice', 'Due Date', 'Paid Date', 'Actions'].map(h => (
+                <th key={h} style={{ padding: '10px 14px', textAlign: 'left', fontSize: 11, fontWeight: 500, color: '#888', borderBottom: '1px solid #e8e8e6', textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {isLoading && <tr><td colSpan={7} style={{ padding: 32, textAlign: 'center', color: '#aaa' }}>Loading…</td></tr>}
-            {!isLoading && !payments.length && <tr><td colSpan={7} style={{ padding: 32, textAlign: 'center', color: '#aaa' }}>No payment records.</td></tr>}
+            {isLoading && <tr><td colSpan={8} style={{ padding: 32, textAlign: 'center', color: '#aaa' }}>Loading…</td></tr>}
+            {!isLoading && !payments.length && <tr><td colSpan={8} style={{ padding: 32, textAlign: 'center', color: '#aaa' }}>No payment records.</td></tr>}
             {payments.map(p => (
               <tr key={p.id} style={{ borderBottom: '1px solid #f3f3f1' }}>
                 <td style={{ padding: '10px 14px', fontWeight: 500 }}>{p.influencer_name || '—'}</td>
@@ -74,6 +92,43 @@ export function PaymentsPage() {
                     {['pending','processing','paid','overdue','disputed'].map(s => <option key={s}>{s}</option>)}
                   </select>
                 </td>
+
+                {/* Invoice column */}
+                <td style={{ padding: '10px 14px' }}>
+                  <input
+                    type="file"
+                    accept="application/pdf"
+                    style={{ display: 'none' }}
+                    ref={el => fileInputRefs.current[p.id] = el}
+                    onChange={e => handleInvoiceUpload(p, e.target.files[0])}
+                  />
+                  {p.invoice_filename ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <FileText size={13} color="#4f46e5" />
+                      <a
+                        href={`${payApi.invoiceUrl(p.id)}?token=${localStorage.getItem('token')}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ fontSize: 12, color: '#4f46e5', textDecoration: 'none', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        title={p.invoice_filename}>
+                        {p.invoice_filename}
+                      </a>
+                      <button
+                        onClick={() => fileInputRefs.current[p.id]?.click()}
+                        title="Replace invoice"
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#aaa', fontSize: 10, padding: 0 }}>
+                        ↑
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => fileInputRefs.current[p.id]?.click()}
+                      style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#888', background: 'none', border: '1px dashed #d1d5db', borderRadius: 5, padding: '3px 8px', cursor: 'pointer', fontFamily: 'inherit' }}>
+                      <Upload size={11} /> Upload PDF
+                    </button>
+                  )}
+                </td>
+
                 <td style={{ padding: '10px 14px', color: '#888' }}>{p.due_date ? new Date(p.due_date).toLocaleDateString('en-IN') : '—'}</td>
                 <td style={{ padding: '10px 14px', color: '#888' }}>{p.paid_date ? new Date(p.paid_date).toLocaleDateString('en-IN') : '—'}</td>
                 <td style={{ padding: '10px 14px' }}>
