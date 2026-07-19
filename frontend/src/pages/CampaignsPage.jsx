@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { campaigns as campApi, clients as clientApi } from '../lib/api';
-import { PageHeader, Badge, Btn, Input, Select, Modal, StatCard, statusColor, fmtINR } from '../components/ui';
-import { Plus } from 'lucide-react';
+import { PageHeader, Card, Badge, Btn, Input, Select, Modal, statusColor, fmtINR } from '../components/ui';
+import { Plus, Megaphone } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const EMPTY = { client_id: '', name: '', brief: '', platform: 'instagram', content_type: 'reel', budget_total: '', start_date: '', end_date: '', status: 'planning', goal_reach: '', notes: '' };
@@ -49,31 +49,43 @@ export function CampaignsPage() {
         ))}
       </div>
 
-      <div style={{ display: 'grid', gap: 12 }}>
-        {isLoading && <div style={{ color: '#aaa', padding: 32, textAlign: 'center' }}>Loading…</div>}
-        {!isLoading && !campaigns.length && <div style={{ color: '#aaa', padding: 32, textAlign: 'center', background: '#fff', borderRadius: 10, border: '1px solid #e8e8e6' }}>No campaigns yet. Create your first one.</div>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 }}>
+        {isLoading && <div style={{ color: '#aaa' }}>Loading…</div>}
+        {!isLoading && !campaigns.length && (
+          <div style={{ color: '#aaa', padding: 32, textAlign: 'center', background: '#fff', borderRadius: 10, border: '1px solid #e8e8e6', gridColumn: '1/-1' }}>
+            No campaigns yet. Create your first one.
+          </div>
+        )}
         {campaigns.map(c => (
-          <div key={c.id} onClick={() => navigate(`/campaigns/${c.id}`)}
-            style={{ background: '#fff', border: '1px solid #e8e8e6', borderRadius: 10, padding: '14px 18px', cursor: 'pointer', display: 'grid', gridTemplateColumns: '1fr auto', gap: 12, alignItems: 'center' }}
-            onMouseEnter={e => e.currentTarget.style.borderColor = '#c7d2fe'}
-            onMouseLeave={e => e.currentTarget.style.borderColor = '#e8e8e6'}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-                <span style={{ fontSize: 14, fontWeight: 600 }}>{c.name}</span>
-                <Badge label={c.status} color={statusColor(c.status)} />
+          <Card key={c.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/campaigns/${c.id}`)}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 12 }}>
+              <div style={{ width: 36, height: 36, borderRadius: 8, background: '#eef2ff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Megaphone size={18} color="#4f46e5" />
               </div>
-              <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>
-                {c.client_name} · {c.influencer_count} influencers · {c.end_date ? `Due ${new Date(c.end_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : 'No deadline'}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ flex: 1, maxWidth: 200, background: '#f3f3f1', borderRadius: 4, height: 5 }}>
-                  <div style={{ height: '100%', width: `${progressPct(c)}%`, background: '#4f46e5', borderRadius: 4 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Badge label={c.status} color={statusColor(c.status)} />
+                  <span style={{ fontSize: 11, color: '#aaa' }}>{c.platform}</span>
                 </div>
-                <span style={{ fontSize: 11, color: '#888' }}>{fmtINR(c.budget_spent || 0)} / {fmtINR(c.budget_total)}</span>
               </div>
             </div>
-            <div style={{ fontSize: 11, color: '#aaa', textAlign: 'right' }}>{c.platform}</div>
-          </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12, color: '#666', marginBottom: 12 }}>
+              <div><div style={{ color: '#aaa', marginBottom: 2 }}>Client</div>{c.client_name || '—'}</div>
+              <div><div style={{ color: '#aaa', marginBottom: 2 }}>Influencers</div>{c.influencer_count}</div>
+              <div><div style={{ color: '#aaa', marginBottom: 2 }}>Budget</div><span style={{ fontWeight: 500, color: '#1a1a1a' }}>{fmtINR(c.budget_total)}</span></div>
+              <div><div style={{ color: '#aaa', marginBottom: 2 }}>Due</div>{c.end_date ? new Date(c.end_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—'}</div>
+            </div>
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#888', marginBottom: 4 }}>
+                <span>Budget spent</span>
+                <span>{progressPct(c)}%</span>
+              </div>
+              <div style={{ background: '#f3f3f1', borderRadius: 4, height: 5 }}>
+                <div style={{ height: '100%', width: `${progressPct(c)}%`, background: '#4f46e5', borderRadius: 4 }} />
+              </div>
+            </div>
+          </Card>
         ))}
       </div>
 
