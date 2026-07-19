@@ -44,6 +44,8 @@ export const campaigns = {
   addPaymentTerm: (id, data) => api.post(`/campaigns/${id}/payment-terms`, data),
   updatePaymentTerm: (id, termId, data) => api.put(`/campaigns/${id}/payment-terms/${termId}`, data),
   deletePaymentTerm: (id, termId) => api.delete(`/campaigns/${id}/payment-terms/${termId}`),
+  uploadTermInvoice: (id, termId, file) => { const fd = new FormData(); fd.append('invoice', file); return api.post(`/campaigns/${id}/payment-terms/${termId}/invoice`, fd); },
+  termInvoiceUrl: (id, termId) => `${process.env.REACT_APP_API_URL || '/api'}/campaigns/${id}/payment-terms/${termId}/invoice`,
 };
 export const clients = {
   list: () => api.get('/clients'),

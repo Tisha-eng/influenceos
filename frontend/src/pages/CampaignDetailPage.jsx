@@ -1,10 +1,10 @@
 // CampaignDetailPage.jsx
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { campaigns as campApi, influencers as infApi } from '../lib/api';
 import { Card, Badge, Btn, Input, Select, Modal, statusColor, fmtINR, fmtNum } from '../components/ui';
-import { ArrowLeft, Plus, ExternalLink, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const CI_STATUSES = ['outreach', 'script_pending', 'script_approved', 'content_live', 'paid'];
@@ -19,6 +19,7 @@ export default function CampaignDetailPage() {
   const [addForm, setAddForm] = useState({ influencer_id: '', agreed_rate: '', content_type: 'reel', deliverable_count: 1, genre: '' });
   const [showAddTerm, setShowAddTerm] = useState(false);
   const [termForm, setTermForm] = useState({ package_name: '', term_label: '', percentage: '', due_date: '', amount: '', gst: '', due_amount: '', status: 'pending' });
+  const termFileRefs = useRef({});
 
   const { data: camp, isLoading } = useQuery({ queryKey: ['campaign', id], queryFn: () => campApi.get(id) });
   const { data: infResults } = useQuery({ queryKey: ['influencers-search', infSearch], queryFn: () => infApi.list({ search: infSearch, limit: 20 }), enabled: infSearch.length > 1 });
@@ -51,6 +52,12 @@ export default function CampaignDetailPage() {
     mutationFn: (termId) => campApi.deletePaymentTerm(id, termId),
     onSuccess: () => { qc.invalidateQueries(['campaign', id]); toast.success('Removed'); },
     onError: e => toast.error(e),
+  });
+
+  const termInvoiceMut = useMutation({
+    mutationFn: ({ termId, file }) => campApi.uploadTermInvoice(id, termId, file),
+    onSuccess: () => { qc.invalidateQueries(['campaign', id]); toast.success('Invoice uploaded'); },
+    onError: e => toast.error(typeof e === 'string' ? e : 'Upload failed'),
   });
 
   if (isLoading) return <div style={{ color: '#888', padding: 40 }}>Loading…</div>;
@@ -159,13 +166,13 @@ export default function CampaignDetailPage() {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead>
             <tr style={{ background: '#fafaf9' }}>
-              {['Package', 'Term', '%', 'Due Date', 'Amount', 'GST', 'Due Amount', 'Status', ''].map(h => (
+              {['Package', 'Term', '%', 'Due Date', 'Amount', 'GST', 'Due Amount', 'Status', 'Invoice', ''].map(h => (
                 <th key={h} style={{ padding: '9px 14px', textAlign: 'left', fontSize: 11, fontWeight: 500, color: '#888', borderBottom: '1px solid #e8e8e6', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {!camp.payment_terms?.length && <tr><td colSpan={9} style={{ padding: 28, textAlign: 'center', color: '#aaa' }}>No payment terms yet.</td></tr>}
+            {!camp.payment_terms?.length && <tr><td colSpan={10} style={{ padding: 28, textAlign: 'center', color: '#aaa' }}>No payment terms yet.</td></tr>}
             {camp.payment_terms?.map(t => (
               <tr key={t.id} style={{ borderBottom: '1px solid #f3f3f1' }}>
                 <td style={{ padding: '10px 14px' }}>{t.package_name || '—'}</td>
@@ -181,6 +188,32 @@ export default function CampaignDetailPage() {
                     <option value="pending">Pending</option>
                     <option value="received">Received</option>
                   </select>
+                </td>
+                <td style={{ padding: '10px 14px' }}>
+                  <input type="file" accept="application/pdf" style={{ display: 'none' }}
+                    ref={el => termFileRefs.current[t.id] = el}
+                    onChange={e => {
+                      const file = e.target.files[0];
+                      if (!file) return;
+                      if (file.type !== 'application/pdf') { toast.error('Only PDF files accepted'); return; }
+                      termInvoiceMut.mutate({ termId: t.id, file });
+                    }} />
+                  {t.invoice_filename ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <FileText size={13} color="#4f46e5" />
+                      <a href={`${campApi.termInvoiceUrl(id, t.id)}?token=${localStorage.getItem('token')}`}
+                        target="_blank" rel="noreferrer"
+                        style={{ fontSize: 12, color: '#4f46e5', textDecoration: 'none', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        title={t.invoice_filename}>{t.invoice_filename}</a>
+                      <button onClick={() => termFileRefs.current[t.id]?.click()} title="Replace"
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#aaa', fontSize: 10, padding: 0 }}>↑</button>
+                    </div>
+                  ) : (
+                    <button onClick={() => termFileRefs.current[t.id]?.click()}
+                      style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#888', background: 'none', border: '1px dashed #d1d5db', borderRadius: 5, padding: '3px 8px', cursor: 'pointer', fontFamily: 'inherit' }}>
+                      <Upload size={11} /> Upload
+                    </button>
+                  )}
                 </td>
                 <td style={{ padding: '10px 14px' }}>
                   <button onClick={() => deleteTermMut.mutate(t.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626' }}><Trash2 size={14} /></button>

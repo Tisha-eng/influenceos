@@ -1,6 +1,8 @@
 const router = require('express').Router();
 const db = require('../db');
 const auth = require('../middleware/auth');
+const multer = require('multer');
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 router.use(auth);
 
@@ -147,6 +149,34 @@ router.put('/:id/payment-terms/:termId', async (req, res) => {
       [f.package_name, f.term_label, f.percentage||0, f.due_date, f.amount||0, f.gst||0, f.due_amount||0, f.status||'pending', req.params.termId, req.params.id]
     );
     res.json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/campaigns/:id/payment-terms/:termId/invoice — upload client invoice PDF
+router.post('/:id/payment-terms/:termId/invoice', upload.single('invoice'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    if (req.file.mimetype !== 'application/pdf') return res.status(400).json({ error: 'Only PDF files accepted' });
+    await db.query(
+      `UPDATE campaign_payment_terms SET invoice_pdf=$1, invoice_filename=$2 WHERE id=$3 AND campaign_id=$4`,
+      [req.file.buffer, req.file.originalname, req.params.termId, req.params.id]
+    );
+    res.json({ success: true, filename: req.file.originalname });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /api/campaigns/:id/payment-terms/:termId/invoice — download client invoice PDF
+router.get('/:id/payment-terms/:termId/invoice', async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT invoice_pdf, invoice_filename FROM campaign_payment_terms WHERE id=$1 AND campaign_id=$2`,
+      [req.params.termId, req.params.id]
+    );
+    if (!result.rows.length || !result.rows[0].invoice_pdf) return res.status(404).json({ error: 'No invoice found' });
+    const { invoice_pdf, invoice_filename } = result.rows[0];
+    res.set('Content-Type', 'application/pdf');
+    res.set('Content-Disposition', `inline; filename="${invoice_filename || 'invoice.pdf'}"`);
+    res.send(invoice_pdf);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
