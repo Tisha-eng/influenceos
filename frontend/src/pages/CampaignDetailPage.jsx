@@ -4,11 +4,12 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { campaigns as campApi, influencers as infApi } from '../lib/api';
 import { Card, Badge, Btn, Input, Select, Modal, statusColor, fmtINR, fmtNum } from '../components/ui';
-import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText } from 'lucide-react';
+import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText, BarChart3 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const CI_STATUSES = ['outreach', 'script_pending', 'script_approved', 'content_live', 'paid'];
 const CI_STATUS_LABELS = { outreach: 'Outreach', script_pending: 'Script Pending', script_approved: 'Script Approved', content_live: 'Live', paid: 'Paid' };
+const EMPTY_DELIV_FORM = { campaign_influencer_id: '', platform: 'Instagram', content_type: 'reel', live_url: '', post_date: '', views: '', likes: '', comments: '', shares: '', saves: '' };
 
 export default function CampaignDetailPage() {
   const { id } = useParams();
@@ -20,6 +21,8 @@ export default function CampaignDetailPage() {
   const [showAddTerm, setShowAddTerm] = useState(false);
   const [termForm, setTermForm] = useState({ package_name: '', term_label: '', percentage: '', due_date: '', amount: '', gst: '', due_amount: '', status: 'pending' });
   const termFileRefs = useRef({});
+  const [showAddDeliv, setShowAddDeliv] = useState(false);
+  const [delivForm, setDelivForm] = useState(EMPTY_DELIV_FORM);
 
   const { data: camp, isLoading } = useQuery({ queryKey: ['campaign', id], queryFn: () => campApi.get(id) });
   const { data: infResults } = useQuery({ queryKey: ['influencers-search', infSearch], queryFn: () => infApi.list({ search: infSearch, limit: 20 }), enabled: infSearch.length > 1 });
@@ -60,10 +63,34 @@ export default function CampaignDetailPage() {
     onError: e => toast.error(typeof e === 'string' ? e : 'Upload failed'),
   });
 
+  const addDelivMut = useMutation({
+    mutationFn: ({ ciId, data }) => campApi.addDeliverable(id, ciId, data),
+    onSuccess: () => { qc.invalidateQueries(['campaign', id]); setShowAddDeliv(false); setDelivForm(EMPTY_DELIV_FORM); toast.success('Deliverable added'); },
+    onError: e => toast.error(typeof e === 'string' ? e : 'Failed to add deliverable'),
+  });
+
+  const updateDelivMut = useMutation({
+    mutationFn: ({ deliverableId, data }) => campApi.updateDeliverable(id, deliverableId, data),
+    onSuccess: () => qc.invalidateQueries(['campaign', id]),
+    onError: e => toast.error(typeof e === 'string' ? e : 'Update failed'),
+  });
+
+  const deleteDelivMut = useMutation({
+    mutationFn: (deliverableId) => campApi.deleteDeliverable(id, deliverableId),
+    onSuccess: () => { qc.invalidateQueries(['campaign', id]); toast.success('Deliverable removed'); },
+    onError: e => toast.error(typeof e === 'string' ? e : 'Failed to remove'),
+  });
+
   if (isLoading) return <div style={{ color: '#888', padding: 40 }}>Loading…</div>;
   if (!camp) return <div style={{ color: '#888', padding: 40 }}>Campaign not found.</div>;
 
   const updateCI = (ci, patch) => updateCIMut.mutate({ ciId: ci.id, data: { status: ci.assignment_status, genre: ci.genre, utm_link: ci.utm_link, live_url: ci.live_url, live_date: ci.live_date, comments: ci.comments, notes: ci.notes, ...patch } });
+  const updateDeliv = (d, patch) => updateDelivMut.mutate({
+    deliverableId: d.id,
+    data: { platform: d.platform, content_type: d.content_type, live_url: d.live_url, post_date: d.post_date ? d.post_date.slice(0, 10) : null,
+      views: d.views, likes: d.likes, likes_status: d.likes_status, comments: d.comments,
+      shares: d.shares, shares_status: d.shares_status, saves: d.saves, saves_status: d.saves_status, notes: d.notes, ...patch },
+  });
 
   return (
     <div>
@@ -79,7 +106,10 @@ export default function CampaignDetailPage() {
           </div>
           <div style={{ fontSize: 13, color: '#888' }}>{camp.client_name} · {camp.platform} · {camp.content_type}</div>
         </div>
-        <Btn variant="primary" onClick={() => setShowAddInf(true)}><Plus size={14} /> Add Influencer</Btn>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Btn onClick={() => navigate(`/campaigns/${id}/report`)}><BarChart3 size={14} /> View Report</Btn>
+          <Btn variant="primary" onClick={() => setShowAddInf(true)}><Plus size={14} /> Add Influencer</Btn>
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: 12, marginBottom: 20 }}>
@@ -149,6 +179,95 @@ export default function CampaignDetailPage() {
                 <td style={{ padding: '10px 14px' }}>
                   <input defaultValue={ci.comments || ''} onBlur={e => e.target.value !== (ci.comments || '') && updateCI(ci, { comments: e.target.value })}
                     placeholder="—" style={{ fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #d1d5db', fontFamily: 'inherit', width: 120 }} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+      </Card>
+
+      {/* Deliverables — one row per published post, feeds the client report */}
+      <Card style={{ padding: 0, marginBottom: 18 }}>
+        <div style={{ padding: '14px 18px', borderBottom: '1px solid #e8e8e6', fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          Deliverables ({camp.deliverables?.length || 0})
+          <Btn onClick={() => setShowAddDeliv(true)} disabled={!camp.influencers?.length}><Plus size={14} /> Add Deliverable</Btn>
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <thead>
+            <tr style={{ background: '#fafaf9' }}>
+              {['Influencer', 'Platform', 'Post Date', 'Views', 'Likes', 'Comments', 'Shares', 'Saves', ''].map(h => (
+                <th key={h} style={{ padding: '9px 14px', textAlign: 'left', fontSize: 11, fontWeight: 500, color: '#888', borderBottom: '1px solid #e8e8e6', textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {!camp.deliverables?.length && <tr><td colSpan={9} style={{ padding: 28, textAlign: 'center', color: '#aaa' }}>No deliverables recorded yet. Add one per published post.</td></tr>}
+            {camp.deliverables?.map(d => (
+              <tr key={d.id} style={{ borderBottom: '1px solid #f3f3f1' }}>
+                <td style={{ padding: '10px 14px', fontWeight: 500 }}>{d.influencer_name}</td>
+                <td style={{ padding: '10px 14px', color: '#666', fontSize: 12 }}>{d.platform}</td>
+                <td style={{ padding: '10px 14px' }}>
+                  <input type="date" defaultValue={d.post_date ? d.post_date.slice(0, 10) : ''}
+                    onBlur={e => e.target.value !== (d.post_date ? d.post_date.slice(0, 10) : '') && updateDeliv(d, { post_date: e.target.value || null })}
+                    style={{ fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #d1d5db', fontFamily: 'inherit' }} />
+                </td>
+                <td style={{ padding: '10px 14px' }}>
+                  <input type="number" defaultValue={d.views ?? ''} placeholder="—"
+                    onBlur={e => updateDeliv(d, { views: e.target.value === '' ? null : parseInt(e.target.value) })}
+                    style={{ fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #d1d5db', fontFamily: 'inherit', width: 80 }} />
+                </td>
+                <td style={{ padding: '10px 14px' }}>
+                  {d.likes_status === 'hidden' ? (
+                    <span style={{ color: '#aaa', fontSize: 12 }}>Hidden</span>
+                  ) : (
+                    <input type="number" defaultValue={d.likes ?? ''} placeholder="—"
+                      onBlur={e => updateDeliv(d, { likes: e.target.value === '' ? null : parseInt(e.target.value) })}
+                      style={{ fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #d1d5db', fontFamily: 'inherit', width: 70 }} />
+                  )}
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 10, color: '#aaa', marginTop: 3, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={d.likes_status === 'hidden'} onChange={e => updateDeliv(d, { likes_status: e.target.checked ? 'hidden' : null, likes: e.target.checked ? null : d.likes })} />
+                    Hidden
+                  </label>
+                </td>
+                <td style={{ padding: '10px 14px' }}>
+                  <input type="number" defaultValue={d.comments ?? ''} placeholder="—"
+                    onBlur={e => updateDeliv(d, { comments: e.target.value === '' ? null : parseInt(e.target.value) })}
+                    style={{ fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #d1d5db', fontFamily: 'inherit', width: 70 }} />
+                </td>
+                <td style={{ padding: '10px 14px' }}>
+                  {d.shares_status ? (
+                    <span style={{ color: '#aaa', fontSize: 12 }}>{d.shares_status === 'hidden' ? 'Hidden' : 'NA'}</span>
+                  ) : (
+                    <input type="number" defaultValue={d.shares ?? ''} placeholder="—"
+                      onBlur={e => updateDeliv(d, { shares: e.target.value === '' ? null : parseInt(e.target.value) })}
+                      style={{ fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #d1d5db', fontFamily: 'inherit', width: 70 }} />
+                  )}
+                  <select value={d.shares_status || ''} onChange={e => updateDeliv(d, { shares_status: e.target.value || null, shares: e.target.value ? null : d.shares })}
+                    style={{ fontSize: 10, padding: '1px 2px', borderRadius: 4, border: '1px solid #e5e7eb', fontFamily: 'inherit', background: '#fff', marginTop: 3, color: '#aaa' }}>
+                    <option value="">Normal</option>
+                    <option value="hidden">Hidden</option>
+                    <option value="na">NA</option>
+                  </select>
+                </td>
+                <td style={{ padding: '10px 14px' }}>
+                  {d.saves_status ? (
+                    <span style={{ color: '#aaa', fontSize: 12 }}>{d.saves_status === 'hidden' ? 'Hidden' : 'NA'}</span>
+                  ) : (
+                    <input type="number" defaultValue={d.saves ?? ''} placeholder="—"
+                      onBlur={e => updateDeliv(d, { saves: e.target.value === '' ? null : parseInt(e.target.value) })}
+                      style={{ fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #d1d5db', fontFamily: 'inherit', width: 70 }} />
+                  )}
+                  <select value={d.saves_status || ''} onChange={e => updateDeliv(d, { saves_status: e.target.value || null, saves: e.target.value ? null : d.saves })}
+                    style={{ fontSize: 10, padding: '1px 2px', borderRadius: 4, border: '1px solid #e5e7eb', fontFamily: 'inherit', background: '#fff', marginTop: 3, color: '#aaa' }}>
+                    <option value="">Normal</option>
+                    <option value="hidden">Hidden</option>
+                    <option value="na">NA</option>
+                  </select>
+                </td>
+                <td style={{ padding: '10px 14px' }}>
+                  <button onClick={() => deleteDelivMut.mutate(d.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626' }}><Trash2 size={14} /></button>
                 </td>
               </tr>
             ))}
@@ -273,6 +392,47 @@ export default function CampaignDetailPage() {
             <Btn onClick={() => setShowAddTerm(false)}>Cancel</Btn>
             <Btn variant="primary" onClick={() => addTermMut.mutate(termForm)} disabled={addTermMut.isPending}>
               {addTermMut.isPending ? 'Adding…' : 'Add Term'}
+            </Btn>
+          </div>
+        </Modal>
+      )}
+
+      {showAddDeliv && (
+        <Modal title="Add Deliverable" onClose={() => { setShowAddDeliv(false); setDelivForm(EMPTY_DELIV_FORM); }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <Select label="Influencer" value={delivForm.campaign_influencer_id} onChange={v => setDelivForm(p => ({ ...p, campaign_influencer_id: v }))}
+              options={(camp.influencers || []).map(ci => ({ value: ci.id, label: ci.name }))} />
+            <Select label="Platform" value={delivForm.platform} onChange={v => setDelivForm(p => ({ ...p, platform: v }))} options={['Instagram', 'YT', 'LinkedIn']} />
+            <Select label="Content Type" value={delivForm.content_type} onChange={v => setDelivForm(p => ({ ...p, content_type: v }))} options={['reel', 'short', 'post', 'story', 'video']} />
+            <Input label="Post Date" type="date" value={delivForm.post_date} onChange={v => setDelivForm(p => ({ ...p, post_date: v }))} />
+            <Input label="Live URL" value={delivForm.live_url} onChange={v => setDelivForm(p => ({ ...p, live_url: v }))} placeholder="https://…" style={{ gridColumn: '1 / -1' }} />
+            <Input label="Views" type="number" value={delivForm.views} onChange={v => setDelivForm(p => ({ ...p, views: v }))} />
+            <Input label="Likes" type="number" value={delivForm.likes} onChange={v => setDelivForm(p => ({ ...p, likes: v }))} placeholder="Leave blank if hidden" />
+            <Input label="Comments" type="number" value={delivForm.comments} onChange={v => setDelivForm(p => ({ ...p, comments: v }))} />
+            <Input label="Shares" type="number" value={delivForm.shares} onChange={v => setDelivForm(p => ({ ...p, shares: v }))} placeholder={delivForm.platform === 'YT' ? 'N/A on YouTube' : ''} disabled={delivForm.platform === 'YT'} />
+            <Input label="Saves" type="number" value={delivForm.saves} onChange={v => setDelivForm(p => ({ ...p, saves: v }))} placeholder={delivForm.platform === 'YT' ? 'N/A on YouTube' : ''} disabled={delivForm.platform === 'YT'} />
+          </div>
+          <div style={{ fontSize: 11, color: '#aaa', marginTop: 10 }}>
+            Hidden like counts and platform-specific N/A fields (e.g. YouTube shares/saves) can be marked after saving, from the deliverables table.
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+            <Btn onClick={() => { setShowAddDeliv(false); setDelivForm(EMPTY_DELIV_FORM); }}>Cancel</Btn>
+            <Btn variant="primary" disabled={!delivForm.campaign_influencer_id || addDelivMut.isPending} onClick={() => {
+              const intOrNull = v => (v === '' || v === null || v === undefined) ? null : parseInt(v);
+              const isYT = delivForm.platform === 'YT';
+              addDelivMut.mutate({
+                ciId: delivForm.campaign_influencer_id,
+                data: {
+                  platform: delivForm.platform, content_type: delivForm.content_type, live_url: delivForm.live_url || null,
+                  post_date: delivForm.post_date || null, views: intOrNull(delivForm.views), likes: intOrNull(delivForm.likes),
+                  comments: intOrNull(delivForm.comments),
+                  // shares_status/saves_status intentionally omitted for YT so the backend
+                  // applies its N/A default instead of a caller-sent null overriding it.
+                  shares: isYT ? null : intOrNull(delivForm.shares), saves: isYT ? null : intOrNull(delivForm.saves),
+                },
+              });
+            }}>
+              {addDelivMut.isPending ? 'Adding…' : 'Add Deliverable'}
             </Btn>
           </div>
         </Modal>

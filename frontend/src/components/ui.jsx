@@ -35,12 +35,12 @@ export function Btn({ children, onClick, variant = 'default', size = 'md', style
   );
 }
 
-export function Input({ label, value, onChange, placeholder, type = 'text', style = {} }) {
+export function Input({ label, value, onChange, placeholder, type = 'text', style = {}, disabled = false }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       {label && <label style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{label}</label>}
-      <input type={type} value={value ?? ''} onChange={e => onChange(e.target.value)} placeholder={placeholder}
-        style={{ fontSize: 13, padding: '7px 10px', borderRadius: 7, border: '1px solid #d1d5db', fontFamily: 'inherit', outline: 'none', background: '#fff', ...style }} />
+      <input type={type} value={value ?? ''} onChange={e => onChange(e.target.value)} placeholder={placeholder} disabled={disabled}
+        style={{ fontSize: 13, padding: '7px 10px', borderRadius: 7, border: '1px solid #d1d5db', fontFamily: 'inherit', outline: 'none', background: disabled ? '#f3f4f6' : '#fff', color: disabled ? '#aaa' : undefined, ...style }} />
     </div>
   );
 }

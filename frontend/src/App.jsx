@@ -9,6 +9,7 @@ import InfluencersPage from './pages/InfluencersPage';
 import InfluencerDetailPage from './pages/InfluencerDetailPage';
 import CampaignsPage from './pages/CampaignsPage';
 import CampaignDetailPage from './pages/CampaignDetailPage';
+import ReportPage from './pages/ReportPage';
 import ClientsPage from './pages/ClientsPage';
 import ClientDetailPage from './pages/ClientDetailPage';
 import PaymentsPage from './pages/PaymentsPage';
@@ -37,6 +38,7 @@ export default function App() {
               <Route path="influencers/:id" element={<InfluencerDetailPage />} />
               <Route path="campaigns" element={<CampaignsPage />} />
               <Route path="campaigns/:id" element={<CampaignDetailPage />} />
+              <Route path="campaigns/:id/report" element={<ReportPage />} />
               <Route path="clients" element={<ClientsPage />} />
               <Route path="clients/:id" element={<ClientDetailPage />} />
               <Route path="payments" element={<PaymentsPage />} />

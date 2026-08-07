@@ -13,5 +13,7 @@ services:
         sync: false        # paste your secret in Render dashboard
       - key: FRONTEND_URL
         sync: false        # paste your Vercel URL in Render dashboard
+      - key: YOUTUBE_API_KEY
+        sync: false        # paste your YouTube Data API v3 key in Render dashboard
       - key: PORT
         value: 4000

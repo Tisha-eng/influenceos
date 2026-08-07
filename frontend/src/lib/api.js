@@ -46,6 +46,14 @@ export const campaigns = {
   deletePaymentTerm: (id, termId) => api.delete(`/campaigns/${id}/payment-terms/${termId}`),
   uploadTermInvoice: (id, termId, file) => { const fd = new FormData(); fd.append('invoice', file); return api.post(`/campaigns/${id}/payment-terms/${termId}/invoice`, fd); },
   termInvoiceUrl: (id, termId) => `${process.env.REACT_APP_API_URL || '/api'}/campaigns/${id}/payment-terms/${termId}/invoice`,
+  addDeliverable: (id, ciId, data) => api.post(`/campaigns/${id}/influencers/${ciId}/deliverables`, data),
+  updateDeliverable: (id, deliverableId, data) => api.put(`/campaigns/${id}/deliverables/${deliverableId}`, data),
+  deleteDeliverable: (id, deliverableId) => api.delete(`/campaigns/${id}/deliverables/${deliverableId}`),
+  reportPreview: (id) => api.get(`/campaigns/${id}/report/preview`),
+  generateReport: (id) => api.post(`/campaigns/${id}/reports`),
+  reportHistory: (id) => api.get(`/campaigns/${id}/reports`),
+  reportPdfUrl: (id, reportId) => `${process.env.REACT_APP_API_URL || '/api'}/campaigns/${id}/reports/${reportId}/pdf`,
+  reportDocxUrl: (id, reportId) => `${process.env.REACT_APP_API_URL || '/api'}/campaigns/${id}/reports/${reportId}/docx`,
 };
 export const clients = {
   list: () => api.get('/clients'),

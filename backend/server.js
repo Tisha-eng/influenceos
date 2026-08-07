@@ -12,6 +12,13 @@ app.use(helmet());
 const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:3000')
   .split(',')
   .map((origin) => origin.trim());
+if (process.env.NODE_ENV !== 'production') {
+  // The CRA dev server's built-in proxy (the "proxy" field in frontend/package.json)
+  // rewrites the browser's Origin header to this server's own address before
+  // forwarding the request, rather than passing the real browser origin through.
+  // Without this, `npm start`'s proxy can never pass the CORS check in local dev.
+  allowedOrigins.push(`http://localhost:${process.env.PORT || 4000}`);
+}
 app.use(cors({
   origin(origin, callback) {
     if (!origin || allowedOrigins.includes(origin)) {

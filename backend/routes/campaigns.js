@@ -3,8 +3,16 @@ const db = require('../db');
 const auth = require('../middleware/auth');
 const multer = require('multer');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const rollups = require('../services/rollups');
+const { computeReport } = require('../services/reportEngine');
+const { buildReportPdfBuffer } = require('../services/export/pdf');
+const { buildReportDocxBuffer } = require('../services/export/docx');
 
 router.use(auth);
+
+function sanitizeFilename(name) {
+  return (name || 'campaign').replace(/[^a-zA-Z0-9\- ]/g, '').trim().replace(/\s+/g, '-').slice(0, 80) || 'campaign';
+}
 
 // GET /api/campaigns
 router.get('/', async (req, res) => {
@@ -52,7 +60,14 @@ router.get('/:id', async (req, res) => {
       `SELECT * FROM campaign_payment_terms WHERE campaign_id = $1 ORDER BY created_at`, [req.params.id]
     );
 
-    res.json({ ...camp.rows[0], influencers: influencers.rows, payments: payments.rows, payment_terms: paymentTerms.rows });
+    const deliverables = await db.query(
+      `SELECT cd.*, i.name as influencer_name FROM campaign_deliverables cd
+       JOIN campaign_influencers ci ON ci.id = cd.campaign_influencer_id
+       JOIN influencers i ON i.id = ci.influencer_id
+       WHERE cd.campaign_id = $1 ORDER BY cd.sort_order`, [req.params.id]
+    );
+
+    res.json({ ...camp.rows[0], influencers: influencers.rows, payments: payments.rows, payment_terms: paymentTerms.rows, deliverables: deliverables.rows });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -185,6 +200,172 @@ router.delete('/:id/payment-terms/:termId', async (req, res) => {
   try {
     await db.query('DELETE FROM campaign_payment_terms WHERE id=$1 AND campaign_id=$2', [req.params.termId, req.params.id]);
     res.json({ success: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/campaigns/:id/influencers/:ciId/deliverables — record a published post for a roster entry.
+// A creator can have more than one deliverable (e.g. an Instagram reel + a YouTube Short),
+// which is exactly why this lives in its own table instead of on campaign_influencers.
+router.post('/:id/influencers/:ciId/deliverables', async (req, res) => {
+  try {
+    const ci = await db.query(`SELECT id FROM campaign_influencers WHERE id=$1 AND campaign_id=$2`, [req.params.ciId, req.params.id]);
+    if (!ci.rows.length) return res.status(404).json({ error: 'Influencer is not on this campaign' });
+
+    const f = req.body;
+    if (!f.platform) return res.status(400).json({ error: 'platform is required' });
+    const intOrNull = v => (v === '' || v === null || v === undefined) ? null : parseInt(v);
+    const statusOrNull = v => (v === '' || v === null || v === undefined) ? null : v;
+    // YouTube structurally has no shares/saves concept — default to N/A unless told otherwise.
+    const sharesStatus = f.shares_status !== undefined ? statusOrNull(f.shares_status) : (f.platform === 'YT' ? 'na' : null);
+    const savesStatus = f.saves_status !== undefined ? statusOrNull(f.saves_status) : (f.platform === 'YT' ? 'na' : null);
+
+    const nextSort = await db.query(`SELECT COALESCE(MAX(sort_order),0)+1 as next FROM campaign_deliverables WHERE campaign_id=$1`, [req.params.id]);
+
+    const result = await db.query(
+      `INSERT INTO campaign_deliverables
+        (campaign_influencer_id, campaign_id, platform, content_type, live_url, post_date, sort_order,
+         views, comments, likes, likes_status, shares, shares_status, saves, saves_status, metrics_source, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
+      [req.params.ciId, req.params.id, f.platform, f.content_type || null, f.live_url || null, f.post_date || null,
+       f.sort_order !== undefined ? intOrNull(f.sort_order) : nextSort.rows[0].next,
+       intOrNull(f.views), intOrNull(f.comments), intOrNull(f.likes), statusOrNull(f.likes_status),
+       intOrNull(f.shares), sharesStatus, intOrNull(f.saves), savesStatus, f.metrics_source || 'manual', f.notes || null]
+    );
+    await rollups.recomputeForDeliverable(req.params.ciId, req.params.id);
+    res.status(201).json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// PUT /api/campaigns/:id/deliverables/:deliverableId
+// platform and sort_order are NOT NULL columns, so unlike the full-replace PUTs
+// elsewhere in this file, omitted fields here fall back to their current value
+// instead of being blindly overwritten (which would 500 on a NOT NULL violation
+// the moment a caller — frontend bug, curl, future automation — leaves one out).
+router.put('/:id/deliverables/:deliverableId', async (req, res) => {
+  try {
+    const existing = await db.query(`SELECT * FROM campaign_deliverables WHERE id=$1 AND campaign_id=$2`, [req.params.deliverableId, req.params.id]);
+    if (!existing.rows.length) return res.status(404).json({ error: 'Not found' });
+    const cur = existing.rows[0];
+    const f = req.body;
+    const intOrNull = v => (v === '' || v === null || v === undefined) ? null : parseInt(v);
+    const statusOrNull = v => (v === '' || v === null || v === undefined) ? null : v;
+    const keep = (val, fallback) => (val !== undefined ? val : fallback);
+
+    const result = await db.query(
+      `UPDATE campaign_deliverables SET platform=$1, content_type=$2, live_url=$3, post_date=$4, sort_order=$5,
+        views=$6, comments=$7, likes=$8, likes_status=$9, shares=$10, shares_status=$11, saves=$12, saves_status=$13, notes=$14
+       WHERE id=$15 AND campaign_id=$16 RETURNING *`,
+      [keep(f.platform, cur.platform), keep(f.content_type, cur.content_type), keep(f.live_url, cur.live_url), keep(f.post_date, cur.post_date),
+       f.sort_order !== undefined ? intOrNull(f.sort_order) : cur.sort_order,
+       f.views !== undefined ? intOrNull(f.views) : cur.views,
+       f.comments !== undefined ? intOrNull(f.comments) : cur.comments,
+       f.likes !== undefined ? intOrNull(f.likes) : cur.likes,
+       f.likes_status !== undefined ? statusOrNull(f.likes_status) : cur.likes_status,
+       f.shares !== undefined ? intOrNull(f.shares) : cur.shares,
+       f.shares_status !== undefined ? statusOrNull(f.shares_status) : cur.shares_status,
+       f.saves !== undefined ? intOrNull(f.saves) : cur.saves,
+       f.saves_status !== undefined ? statusOrNull(f.saves_status) : cur.saves_status,
+       keep(f.notes, cur.notes), req.params.deliverableId, req.params.id]
+    );
+    await rollups.recomputeForDeliverable(result.rows[0].campaign_influencer_id, req.params.id);
+    res.json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// DELETE /api/campaigns/:id/deliverables/:deliverableId
+router.delete('/:id/deliverables/:deliverableId', async (req, res) => {
+  try {
+    const result = await db.query(
+      `DELETE FROM campaign_deliverables WHERE id=$1 AND campaign_id=$2 RETURNING campaign_influencer_id`,
+      [req.params.deliverableId, req.params.id]
+    );
+    if (!result.rows.length) return res.status(404).json({ error: 'Not found' });
+    await rollups.recomputeForDeliverable(result.rows[0].campaign_influencer_id, req.params.id);
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Loads the campaign + its deliverables and runs them through the report engine.
+// Shared by the live preview and the persisted-snapshot endpoints below so
+// there is exactly one query path feeding the one computation path.
+async function loadComputedReport(campaignId) {
+  const campRes = await db.query(
+    `SELECT c.*, cl.name as client_name FROM campaigns c LEFT JOIN clients cl ON cl.id = c.client_id WHERE c.id=$1`,
+    [campaignId]
+  );
+  if (!campRes.rows.length) return null;
+  const delivRes = await db.query(
+    `SELECT cd.*, i.name as influencer_name FROM campaign_deliverables cd
+     JOIN campaign_influencers ci ON ci.id = cd.campaign_influencer_id
+     JOIN influencers i ON i.id = ci.influencer_id
+     WHERE cd.campaign_id = $1 ORDER BY cd.sort_order`, [campaignId]
+  );
+  return computeReport(campRes.rows[0], delivRes.rows);
+}
+
+// GET /api/campaigns/:id/report/preview — live computed report, nothing persisted.
+router.get('/:id/report/preview', async (req, res) => {
+  try {
+    const report = await loadComputedReport(req.params.id);
+    if (!report) return res.status(404).json({ error: 'Not found' });
+    res.json(report);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/campaigns/:id/reports — render PDF+DOCX and store an immutable snapshot
+router.post('/:id/reports', async (req, res) => {
+  try {
+    const report = await loadComputedReport(req.params.id);
+    if (!report) return res.status(404).json({ error: 'Not found' });
+    if (!report.rows.length) return res.status(400).json({ error: 'Add at least one deliverable before generating a report' });
+
+    const [pdfBuffer, docxBuffer] = await Promise.all([buildReportPdfBuffer(report), buildReportDocxBuffer(report)]);
+    const saved = await db.query(
+      `INSERT INTO campaign_reports (campaign_id, report_json, pdf_file, docx_file, generated_by)
+       VALUES ($1,$2,$3,$4,$5) RETURNING id, created_at`,
+      [req.params.id, JSON.stringify(report), pdfBuffer, docxBuffer, req.user.id]
+    );
+    res.status(201).json({ id: saved.rows[0].id, created_at: saved.rows[0].created_at, report });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /api/campaigns/:id/reports — snapshot history
+router.get('/:id/reports', async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT cr.id, cr.created_at, u.name as generated_by_name
+       FROM campaign_reports cr LEFT JOIN users u ON u.id = cr.generated_by
+       WHERE cr.campaign_id = $1 ORDER BY cr.created_at DESC`, [req.params.id]
+    );
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /api/campaigns/:id/reports/:reportId/pdf
+router.get('/:id/reports/:reportId/pdf', async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT cr.pdf_file, c.name as campaign_name FROM campaign_reports cr JOIN campaigns c ON c.id = cr.campaign_id
+       WHERE cr.id=$1 AND cr.campaign_id=$2`, [req.params.reportId, req.params.id]
+    );
+    if (!result.rows.length || !result.rows[0].pdf_file) return res.status(404).json({ error: 'Not found' });
+    res.set('Content-Type', 'application/pdf');
+    res.set('Content-Disposition', `inline; filename="${sanitizeFilename(result.rows[0].campaign_name)}-report.pdf"`);
+    res.send(result.rows[0].pdf_file);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /api/campaigns/:id/reports/:reportId/docx
+router.get('/:id/reports/:reportId/docx', async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT cr.docx_file, c.name as campaign_name FROM campaign_reports cr JOIN campaigns c ON c.id = cr.campaign_id
+       WHERE cr.id=$1 AND cr.campaign_id=$2`, [req.params.reportId, req.params.id]
+    );
+    if (!result.rows.length || !result.rows[0].docx_file) return res.status(404).json({ error: 'Not found' });
+    res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    res.set('Content-Disposition', `attachment; filename="${sanitizeFilename(result.rows[0].campaign_name)}-report.docx"`);
+    res.send(result.rows[0].docx_file);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

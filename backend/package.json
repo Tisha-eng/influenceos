@@ -18,7 +18,9 @@
     "xlsx": "^0.18.5",
     "express-validator": "^7.0.1",
     "helmet": "^7.1.0",
-    "express-rate-limit": "^7.1.5"
+    "express-rate-limit": "^7.1.5",
+    "pdfmake": "^0.3.11",
+    "docx": "^9.7.1"
   },
   "devDependencies": {
     "nodemon": "^3.0.2"
