@@ -1,6 +1,8 @@
 # InfluenceOS — Setup & Usage Guide
 ### BrandBikega · Influencer Marketing CRM
 
+Open the existing deployment at [InfluenceOS](https://influenceos-1-alpha.vercel.app/). It uses the API at `https://influenceos.onrender.com/api`.
+
 ---
 
 ## Stack (all free or ~₹600/mo total)
@@ -81,13 +83,13 @@
 
    | Key | Value |
    |---|---|
-   | `REACT_APP_API_URL` | `https://influenceos-api.onrender.com/api` |
+   | `REACT_APP_API_URL` | Your Render service URL followed by `/api` (existing deployment: `https://influenceos.onrender.com/api`) |
 
 5. Click **Deploy** → wait ~2 min
-6. Copy your Vercel URL: `https://influenceos-frontend.vercel.app`
+6. Copy your Vercel deployment URL (existing deployment: `https://influenceos-1-alpha.vercel.app`).
 
 7. Go back to **Render dashboard → influenceos-api → Environment** and update:
-   - `FRONTEND_URL` = `https://influenceos-frontend.vercel.app`
+   - `FRONTEND_URL` = your Vercel deployment URL
    - Click **Save** (this triggers a redeploy, takes ~1 min)
 
 ---
@@ -103,7 +105,7 @@ Since there's no public signup button (intentional — only your team should hav
 3. Paste this (replace with your details):
 
 ```js
-fetch('https://influenceos-api.onrender.com/api/auth/register', {
+fetch('https://influenceos.onrender.com/api/auth/register', {
   method: 'POST',
   headers: {'Content-Type': 'application/json'},
   body: JSON.stringify({
@@ -358,7 +360,7 @@ influenceos/
 
 ## PART 8: API REFERENCE
 
-Base URL (production): `https://influenceos-api.onrender.com/api`
+Base URL (production): `https://influenceos.onrender.com/api`
 
 ```
 POST   /auth/login                          Login
