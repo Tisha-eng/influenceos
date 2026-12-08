@@ -6,6 +6,30 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 
 router.use(auth);
 
+// POST /api/campaigns/:id/brief — upload a campaign brief attachment
+router.post('/:id/brief', upload.single('brief'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    await db.query(
+      `UPDATE campaigns SET brief_file=$1, brief_filename=$2, brief_mimetype=$3 WHERE id=$4`,
+      [req.file.buffer, req.file.originalname, req.file.mimetype, req.params.id]
+    );
+    res.json({ success: true, filename: req.file.originalname });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /api/campaigns/:id/brief — download the campaign brief attachment
+router.get('/:id/brief', async (req, res) => {
+  try {
+    const result = await db.query('SELECT brief_file, brief_filename, brief_mimetype FROM campaigns WHERE id=$1', [req.params.id]);
+    if (!result.rows.length || !result.rows[0].brief_file) return res.status(404).json({ error: 'No brief attachment found' });
+    const brief = result.rows[0];
+    res.set('Content-Type', brief.brief_mimetype || 'application/octet-stream');
+    res.set('Content-Disposition', `inline; filename="${brief.brief_filename || 'brief'}"`);
+    res.send(brief.brief_file);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // GET /api/campaigns
 router.get('/', async (req, res) => {
   try {
@@ -107,6 +131,34 @@ router.post('/:id/influencers', async (req, res) => {
       [result.rows[0].id, influencer_id, req.params.id, agreed_rate||0]
     );
     res.status(201).json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/campaigns/:id/influencers/bulk — add assignments from CSV/XLSX
+router.post('/:id/influencers/bulk', upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No spreadsheet uploaded' });
+    const XLSX = require('xlsx');
+    const rows = XLSX.utils.sheet_to_json(XLSX.read(req.file.buffer, { type: 'buffer' }).Sheets[XLSX.read(req.file.buffer, { type: 'buffer' }).SheetNames[0]]);
+    if (!rows.length) return res.status(400).json({ error: 'Spreadsheet is empty' });
+    let added = 0;
+    const missing = [];
+    for (const row of rows) {
+      const name = row.Name || row.name || row['Influencer Name'];
+      const platform = row.Platform || row.platform;
+      const match = await db.query(
+        `SELECT id FROM influencers WHERE LOWER(name)=LOWER($1) AND ($2::text IS NULL OR LOWER(platform)=LOWER($2)) LIMIT 1`,
+        [name, platform || null]
+      );
+      if (!match.rows.length) { missing.push(name || '(unnamed row)'); continue; }
+      await db.query(
+        `INSERT INTO campaign_influencers (campaign_id, influencer_id, agreed_rate, content_type, deliverable_count, genre, notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (campaign_id, influencer_id) DO NOTHING`,
+        [req.params.id, match.rows[0].id, Number(row['Agreed Rate'] || row.agreed_rate || 0), row['Content Type'] || row.content_type || null, Number(row['Deliverable Count'] || row.deliverable_count || 1), row.Genre || row.genre || null, row.Notes || row.notes || null]
+      );
+      added++;
+    }
+    res.status(201).json({ added, missing });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
