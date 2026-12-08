@@ -189,6 +189,39 @@ FROM (
 ) sub
 WHERE sub.p_id = p.id AND sub.new_id IS NOT NULL;
 
+-- Preserve orphaned references for manual follow-up, then clear them so the
+-- recreated foreign keys remain valid. These rows already point to IDs that
+-- were absent from influencers_legacy and cannot be mapped automatically.
+CREATE TABLE IF NOT EXISTS influencer_migration_orphans (
+  id BIGSERIAL PRIMARY KEY,
+  entity_type VARCHAR(50) NOT NULL,
+  entity_id UUID NOT NULL,
+  legacy_influencer_id UUID NOT NULL,
+  recorded_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO influencer_migration_orphans (entity_type, entity_id, legacy_influencer_id)
+SELECT 'campaign_influencer', ci.id, ci.influencer_id
+FROM campaign_influencers ci
+WHERE ci.influencer_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM influencers i WHERE i.id = ci.influencer_id);
+
+INSERT INTO influencer_migration_orphans (entity_type, entity_id, legacy_influencer_id)
+SELECT 'payment', p.id, p.influencer_id
+FROM payments p
+WHERE p.influencer_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM influencers i WHERE i.id = p.influencer_id);
+
+UPDATE campaign_influencers ci
+SET influencer_id = NULL
+WHERE ci.influencer_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM influencers i WHERE i.id = ci.influencer_id);
+
+UPDATE payments p
+SET influencer_id = NULL
+WHERE p.influencer_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM influencers i WHERE i.id = p.influencer_id);
+
 ALTER TABLE campaign_influencers
   ADD CONSTRAINT campaign_influencers_influencer_id_fkey
   FOREIGN KEY (influencer_id) REFERENCES influencers(id) ON DELETE CASCADE;
