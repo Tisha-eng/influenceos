@@ -1,0 +1,199 @@
+const router = require('express').Router();
+const db = require('../db');
+const auth = require('../middleware/auth');
+const multer = require('multer');
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+router.use(auth);
+
+// GET /api/campaigns
+router.get('/', async (req, res) => {
+  try {
+    const { status, client_id } = req.query;
+    const conditions = [];
+    const params = [];
+    let p = 1;
+    if (status) { conditions.push(`c.status = $${p}`); params.push(status); p++; }
+    if (client_id) { conditions.push(`c.client_id = $${p}`); params.push(client_id); p++; }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const result = await db.query(
+      `SELECT c.*, cl.name as client_name,
+        (SELECT COUNT(*) FROM campaign_influencers WHERE campaign_id = c.id) as influencer_count
+       FROM campaigns c LEFT JOIN clients cl ON cl.id = c.client_id
+       ${where} ORDER BY c.created_at DESC`,
+      params
+    );
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /api/campaigns/:id — full detail with influencers
+router.get('/:id', async (req, res) => {
+  try {
+    const camp = await db.query(
+      `SELECT c.*, cl.name as client_name, cl.contact_name, cl.contact_email
+       FROM campaigns c LEFT JOIN clients cl ON cl.id = c.client_id WHERE c.id=$1`, [req.params.id]
+    );
+    if (!camp.rows.length) return res.status(404).json({ error: 'Not found' });
+
+    const influencers = await db.query(
+      `SELECT ci.*, i.name, i.platform, i.platform_link, i.domain, i.followers, i.avg_views, i.rate
+       FROM campaign_influencers ci JOIN influencers i ON i.id = ci.influencer_id
+       WHERE ci.campaign_id = $1 ORDER BY ci.created_at`, [req.params.id]
+    );
+
+    const payments = await db.query(
+      `SELECT p.*, i.name as influencer_name FROM payments p
+       JOIN influencers i ON i.id = p.influencer_id WHERE p.campaign_id = $1`, [req.params.id]
+    );
+
+    const paymentTerms = await db.query(
+      `SELECT * FROM campaign_payment_terms WHERE campaign_id = $1 ORDER BY created_at`, [req.params.id]
+    );
+
+    res.json({ ...camp.rows[0], influencers: influencers.rows, payments: payments.rows, payment_terms: paymentTerms.rows });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/campaigns
+router.post('/', async (req, res) => {
+  try {
+    const f = req.body;
+    const intOrNull = v => (v === '' || v === null || v === undefined) ? null : parseInt(v);
+    const result = await db.query(
+      `INSERT INTO campaigns (client_id, name, brief, platform, content_type, budget_total,
+        start_date, end_date, status, goal_reach, goal_eng_rate, notes, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+      [f.client_id, f.name, f.brief, f.platform, f.content_type, f.budget_total||0,
+       f.start_date||null, f.end_date||null, f.status||'planning', intOrNull(f.goal_reach), intOrNull(f.goal_eng_rate), f.notes, req.user.id]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// PUT /api/campaigns/:id
+router.put('/:id', async (req, res) => {
+  try {
+    const f = req.body;
+    const intOrNull = v => (v === '' || v === null || v === undefined) ? null : parseInt(v);
+    const result = await db.query(
+      `UPDATE campaigns SET client_id=$1, name=$2, brief=$3, platform=$4, content_type=$5,
+        budget_total=$6, budget_spent=$7, start_date=$8, end_date=$9, status=$10,
+        goal_reach=$11, goal_eng_rate=$12, actual_reach=$13, actual_eng_rate=$14, notes=$15
+       WHERE id=$16 RETURNING *`,
+      [f.client_id, f.name, f.brief, f.platform, f.content_type,
+       f.budget_total||0, f.budget_spent||0, f.start_date||null, f.end_date||null, f.status,
+       intOrNull(f.goal_reach), intOrNull(f.goal_eng_rate), intOrNull(f.actual_reach), intOrNull(f.actual_eng_rate), f.notes, req.params.id]
+    );
+    res.json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/campaigns/:id/influencers — add influencer to campaign
+router.post('/:id/influencers', async (req, res) => {
+  try {
+    const { influencer_id, agreed_rate, content_type, deliverable_count, genre, notes } = req.body;
+    const result = await db.query(
+      `INSERT INTO campaign_influencers (campaign_id, influencer_id, agreed_rate, content_type, deliverable_count, genre, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (campaign_id, influencer_id) DO UPDATE
+       SET agreed_rate=$3, content_type=$4, deliverable_count=$5, genre=$6, notes=$7 RETURNING *`,
+      [req.params.id, influencer_id, agreed_rate||0, content_type, deliverable_count||1, genre, notes]
+    );
+    // create payment record
+    await db.query(
+      `INSERT INTO payments (campaign_influencer_id, influencer_id, campaign_id, amount, status)
+       VALUES ($1,$2,$3,$4,'pending') ON CONFLICT DO NOTHING`,
+      [result.rows[0].id, influencer_id, req.params.id, agreed_rate||0]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// PUT /api/campaigns/:id/influencers/:ciId — update assignment status, links, actuals
+router.put('/:id/influencers/:ciId', async (req, res) => {
+  try {
+    const f = req.body;
+    const result = await db.query(
+      `UPDATE campaign_influencers SET status=$1, genre=$2, utm_link=$3, live_url=$4, live_date=$5,
+        actual_reach=$6, actual_likes=$7, actual_comments=$8, actual_views=$9, comments=$10, notes=$11
+       WHERE id=$12 AND campaign_id=$13 RETURNING *`,
+      [f.status, f.genre, f.utm_link, f.live_url, f.live_date, f.actual_reach, f.actual_likes,
+       f.actual_comments, f.actual_views, f.comments, f.notes, req.params.ciId, req.params.id]
+    );
+    res.json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/campaigns/:id/payment-terms — add a payment tranche
+router.post('/:id/payment-terms', async (req, res) => {
+  try {
+    const f = req.body;
+    const result = await db.query(
+      `INSERT INTO campaign_payment_terms (campaign_id, package_name, term_label, percentage, due_date, amount, gst, due_amount, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [req.params.id, f.package_name, f.term_label, f.percentage||0, f.due_date, f.amount||0, f.gst||0, f.due_amount||0, f.status||'pending']
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// PUT /api/campaigns/:id/payment-terms/:termId
+router.put('/:id/payment-terms/:termId', async (req, res) => {
+  try {
+    const f = req.body;
+    const result = await db.query(
+      `UPDATE campaign_payment_terms SET package_name=$1, term_label=$2, percentage=$3, due_date=$4,
+        amount=$5, gst=$6, due_amount=$7, status=$8
+       WHERE id=$9 AND campaign_id=$10 RETURNING *`,
+      [f.package_name, f.term_label, f.percentage||0, f.due_date, f.amount||0, f.gst||0, f.due_amount||0, f.status||'pending', req.params.termId, req.params.id]
+    );
+    res.json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/campaigns/:id/payment-terms/:termId/invoice — upload client invoice PDF
+router.post('/:id/payment-terms/:termId/invoice', upload.single('invoice'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    if (req.file.mimetype !== 'application/pdf') return res.status(400).json({ error: 'Only PDF files accepted' });
+    await db.query(
+      `UPDATE campaign_payment_terms SET invoice_pdf=$1, invoice_filename=$2 WHERE id=$3 AND campaign_id=$4`,
+      [req.file.buffer, req.file.originalname, req.params.termId, req.params.id]
+    );
+    res.json({ success: true, filename: req.file.originalname });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET /api/campaigns/:id/payment-terms/:termId/invoice — download client invoice PDF
+router.get('/:id/payment-terms/:termId/invoice', async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT invoice_pdf, invoice_filename FROM campaign_payment_terms WHERE id=$1 AND campaign_id=$2`,
+      [req.params.termId, req.params.id]
+    );
+    if (!result.rows.length || !result.rows[0].invoice_pdf) return res.status(404).json({ error: 'No invoice found' });
+    const { invoice_pdf, invoice_filename } = result.rows[0];
+    res.set('Content-Type', 'application/pdf');
+    res.set('Content-Disposition', `inline; filename="${invoice_filename || 'invoice.pdf'}"`);
+    res.send(invoice_pdf);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// DELETE /api/campaigns/:id/payment-terms/:termId
+router.delete('/:id/payment-terms/:termId', async (req, res) => {
+  try {
+    await db.query('DELETE FROM campaign_payment_terms WHERE id=$1 AND campaign_id=$2', [req.params.termId, req.params.id]);
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// DELETE /api/campaigns/:id
+router.delete('/:id', async (req, res) => {
+  try {
+    await db.query('DELETE FROM campaigns WHERE id=$1', [req.params.id]);
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+module.exports = router;

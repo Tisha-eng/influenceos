@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: influenceos-api
+    runtime: node
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false        # paste your Neon connection string in Render dashboard
+      - key: JWT_SECRET
+        sync: false        # paste your secret in Render dashboard
+      - key: FRONTEND_URL
+        sync: false        # paste your Vercel URL in Render dashboard
+      - key: PORT
+        value: 4000
