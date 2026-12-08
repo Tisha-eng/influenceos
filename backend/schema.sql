@@ -53,6 +53,9 @@ CREATE TABLE campaigns (
   client_id UUID REFERENCES clients(id) ON DELETE SET NULL,
   name VARCHAR(255) NOT NULL,
   brief TEXT,
+  brief_file BYTEA,
+  brief_filename VARCHAR(255),
+  brief_mimetype VARCHAR(100),
   platform VARCHAR(100), -- 'instagram' | 'youtube' | 'linkedin' | 'multi'
   content_type VARCHAR(100), -- 'reel' | 'post' | 'story' | 'video' | 'mixed'
   budget_total INTEGER DEFAULT 0,

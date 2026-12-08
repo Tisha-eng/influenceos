@@ -139,7 +139,8 @@ router.post('/:id/influencers/bulk', upload.single('file'), async (req, res) => 
   try {
     if (!req.file) return res.status(400).json({ error: 'No spreadsheet uploaded' });
     const XLSX = require('xlsx');
-    const rows = XLSX.utils.sheet_to_json(XLSX.read(req.file.buffer, { type: 'buffer' }).Sheets[XLSX.read(req.file.buffer, { type: 'buffer' }).SheetNames[0]]);
+    const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
     if (!rows.length) return res.status(400).json({ error: 'Spreadsheet is empty' });
     let added = 0;
     const missing = [];
