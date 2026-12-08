@@ -20,8 +20,12 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 
 echo 'Applying influencer, campaign tracking, invoice, and attachment migrations...'
+if [[ "$(psql "$database_url" -Atqc "SELECT to_regclass('public.influencers_legacy') IS NOT NULL;")" == 't' ]]; then
+  psql "$database_url" -v ON_ERROR_STOP=1 -f "$repo_root/backend/migrations/001_simplify_influencers.sql"
+else
+  echo 'Skipping influencer migration because it has already completed.'
+fi
 psql "$database_url" -v ON_ERROR_STOP=1 \
-  -f "$repo_root/backend/migrations/001_simplify_influencers.sql" \
   -f "$repo_root/backend/migrations/002_campaign_tracking.sql" \
   -f "$repo_root/backend/migrations/003_add_influencer_columns.sql" \
   -f "$repo_root/backend/migrations/004_payment_invoice.sql" \
