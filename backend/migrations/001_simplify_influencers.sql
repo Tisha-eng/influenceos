@@ -141,6 +141,12 @@ DROP FUNCTION pg_temp.derive_category(INTEGER);
 -- Prefer the new row matching the campaign's platform; otherwise pick any
 -- one of the influencer's new rows (arbitrary but documented fallback).
 
+-- The rename above moves the existing foreign-key targets to influencers_legacy.
+-- Drop those constraints while the IDs are being repointed, then recreate them
+-- against the new influencers table after the updates complete.
+ALTER TABLE campaign_influencers DROP CONSTRAINT IF EXISTS campaign_influencers_influencer_id_fkey;
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_influencer_id_fkey;
+
 UPDATE campaign_influencers ci
 SET influencer_id = sub.new_id
 FROM (
@@ -182,6 +188,13 @@ FROM (
   ) m_any ON true
 ) sub
 WHERE sub.p_id = p.id AND sub.new_id IS NOT NULL;
+
+ALTER TABLE campaign_influencers
+  ADD CONSTRAINT campaign_influencers_influencer_id_fkey
+  FOREIGN KEY (influencer_id) REFERENCES influencers(id) ON DELETE CASCADE;
+ALTER TABLE payments
+  ADD CONSTRAINT payments_influencer_id_fkey
+  FOREIGN KEY (influencer_id) REFERENCES influencers(id);
 
 COMMIT;
 
