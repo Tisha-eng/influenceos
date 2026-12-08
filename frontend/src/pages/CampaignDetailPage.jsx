@@ -20,6 +20,8 @@ export default function CampaignDetailPage() {
   const [showAddTerm, setShowAddTerm] = useState(false);
   const [termForm, setTermForm] = useState({ package_name: '', term_label: '', percentage: '', due_date: '', amount: '', gst: '', due_amount: '', status: 'pending' });
   const termFileRefs = useRef({});
+  const briefFileRef = useRef(null);
+  const bulkFileRef = useRef(null);
 
   const { data: camp, isLoading } = useQuery({ queryKey: ['campaign', id], queryFn: () => campApi.get(id) });
   const { data: infResults } = useQuery({ queryKey: ['influencers-search', infSearch], queryFn: () => infApi.list({ search: infSearch, limit: 20 }), enabled: infSearch.length > 1 });
@@ -60,6 +62,17 @@ export default function CampaignDetailPage() {
     onError: e => toast.error(typeof e === 'string' ? e : 'Upload failed'),
   });
 
+  const briefMut = useMutation({
+    mutationFn: file => campApi.uploadBrief(id, file),
+    onSuccess: () => { qc.invalidateQueries(['campaign', id]); toast.success('Brief attached'); },
+    onError: e => toast.error(e),
+  });
+  const bulkMut = useMutation({
+    mutationFn: file => campApi.bulkAddInfluencers(id, file),
+    onSuccess: result => { qc.invalidateQueries(['campaign', id]); toast.success(`${result.added} influencers added${result.missing?.length ? `, ${result.missing.length} not found` : ''}`); },
+    onError: e => toast.error(e),
+  });
+
   if (isLoading) return <div style={{ color: '#888', padding: 40 }}>Loading…</div>;
   if (!camp) return <div style={{ color: '#888', padding: 40 }}>Campaign not found.</div>;
 
@@ -97,11 +110,20 @@ export default function CampaignDetailPage() {
         ))}
       </div>
 
-      {camp.brief && <Card style={{ marginBottom: 18 }}><div style={{ fontSize: 11, color: '#888', fontWeight: 500, marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Brief</div><div style={{ fontSize: 13 }}>{camp.brief}</div></Card>}
+      <Card style={{ marginBottom: 18 }}>
+        <div style={{ fontSize: 11, color: '#888', fontWeight: 500, marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Brief</div>
+        {camp.brief && <div style={{ fontSize: 13, marginBottom: 8 }}>{camp.brief}</div>}
+        {camp.brief_filename && <a href={`${campApi.briefUrl(id)}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer" style={{ color: '#4f46e5', fontSize: 12 }}>{camp.brief_filename}</a>}
+        <input ref={briefFileRef} type="file" style={{ display: 'none' }} onChange={e => e.target.files[0] && briefMut.mutate(e.target.files[0])} />
+        <Btn onClick={() => briefFileRef.current?.click()}><Upload size={13} /> {camp.brief_filename ? 'Replace attachment' : 'Attach file'}</Btn>
+      </Card>
 
       {/* Influencer tracking table */}
       <Card style={{ padding: 0, marginBottom: 18 }}>
-        <div style={{ padding: '14px 18px', borderBottom: '1px solid #e8e8e6', fontWeight: 600, fontSize: 13 }}>Influencers ({camp.influencers?.length || 0})</div>
+        <div style={{ padding: '14px 18px', borderBottom: '1px solid #e8e8e6', fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          Influencers ({camp.influencers?.length || 0})
+          <><input ref={bulkFileRef} type="file" accept=".csv,.xlsx,.xls" style={{ display: 'none' }} onChange={e => e.target.files[0] && bulkMut.mutate(e.target.files[0])} /><Btn onClick={() => bulkFileRef.current?.click()}><Upload size={13} /> Bulk upload</Btn></>
+        </div>
         <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead>
