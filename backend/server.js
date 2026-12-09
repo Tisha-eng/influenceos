@@ -11,10 +11,16 @@ app.set('trust proxy', 1);
 app.use(helmet());
 const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:3000')
   .split(',')
-  .map((origin) => origin.trim());
+  .map((origin) => origin.trim().replace(/\/$/, ''));
+// Keep the production aliases available during domain migrations. Render's
+// FRONTEND_URL remains the source of truth for additional environments.
+['https://influenceos-1-alpha.vercel.app', 'https://influenceos-chi.vercel.app']
+  .forEach((origin) => {
+    if (!allowedOrigins.includes(origin)) allowedOrigins.push(origin);
+  });
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) {
+    if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ''))) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'));

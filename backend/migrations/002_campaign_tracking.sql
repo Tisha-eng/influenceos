@@ -29,5 +29,6 @@ CREATE TABLE IF NOT EXISTS campaign_payment_terms (
 
 CREATE INDEX IF NOT EXISTS idx_campaign_payment_terms_campaign ON campaign_payment_terms(campaign_id);
 
+DROP TRIGGER IF EXISTS trg_campaign_payment_terms_updated ON campaign_payment_terms;
 CREATE TRIGGER trg_campaign_payment_terms_updated BEFORE UPDATE ON campaign_payment_terms
   FOR EACH ROW EXECUTE FUNCTION update_updated_at();
