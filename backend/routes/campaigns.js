@@ -6,16 +6,48 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 
 router.use(auth);
 
-// POST /api/campaigns/:id/brief — upload a campaign brief attachment
-router.post('/:id/brief', upload.single('brief'), async (req, res) => {
+// Existing Render services start with node server.js, without a migration step.
+let schemaReady;
+function ensureBriefs() {
+  if (!schemaReady) {
+    schemaReady = db.query("SELECT to_regclass('public.campaign_briefs') AS relation")
+      .then(({ rows }) => {
+        if (!rows[0].relation) {
+          const sql = require('fs').readFileSync(require.resolve('../migrations/007_campaign_briefs.sql'), 'utf8');
+          return db.query(sql);
+        }
+      }).catch(error => { schemaReady = null; throw error; });
+  }
+  return schemaReady;
+}
+
+// Keep legacy files readable. New uploads always append, including from older clients.
+const briefsUpload = upload.array('brief', 5);
+router.post(['/:id/briefs', '/:id/brief'], (req, res) => {
+  briefsUpload(req, res, async err => {
+    if (err || !req.files?.length || req.files.some(file => !file.size)) {
+      return res.status(400).json({ error: 'Choose 1–5 non-empty files, up to 10 MB each.' });
+    }
+    try {
+      await ensureBriefs();
+      const values = [req.params.id];
+      const rows = req.files.map(file => {
+        values.push(file.originalname, file.buffer);
+        return `($1, ${values.length - 1}, ${values.length})`;
+      });
+      const result = await db.query(
+        `INSERT INTO campaign_briefs (campaign_id, filename, content) VALUES ${rows.join(',')} RETURNING id, filename`, values);
+      res.status(201).json({ success: true, briefs: result.rows });
+    } catch (error) { res.status(500).json({ error: 'Could not save briefs.' }); }
+  });
+});
+
+router.get('/:id/briefs/:briefId', async (req, res, next) => {
   try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    await db.query(
-      `UPDATE campaigns SET brief_file=$1, brief_filename=$2, brief_mimetype=$3 WHERE id=$4`,
-      [req.file.buffer, req.file.originalname, req.file.mimetype, req.params.id]
-    );
-    res.json({ success: true, filename: req.file.originalname });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+    const { rows } = await db.query('SELECT filename, content FROM campaign_briefs WHERE campaign_id=$1 AND id=$2', [req.params.id, req.params.briefId]);
+    if (!rows.length) return res.sendStatus(404);
+    res.attachment(rows[0].filename).type('application/octet-stream').send(rows[0].content);
+  } catch (err) { next(err); }
 });
 
 // GET /api/campaigns/:id/brief — download the campaign brief attachment
@@ -55,8 +87,11 @@ router.get('/', async (req, res) => {
 // GET /api/campaigns/:id — full detail with influencers
 router.get('/:id', async (req, res) => {
   try {
+    const ready = await ensureBriefs().then(() => true, () => false);
     const camp = await db.query(
-      `SELECT c.*, cl.name as client_name, cl.contact_name, cl.contact_email
+      `SELECT c.*, ${ready ? `COALESCE((SELECT json_agg(json_build_object('id', b.id, 'filename', b.filename)
+         ORDER BY b.created_at DESC, b.id) FROM campaign_briefs b WHERE b.campaign_id=c.id), '[]')` : `'[]'::json`} AS briefs,
+         cl.name as client_name, cl.contact_name, cl.contact_email
        FROM campaigns c LEFT JOIN clients cl ON cl.id = c.client_id WHERE c.id=$1`, [req.params.id]
     );
     if (!camp.rows.length) return res.status(404).json({ error: 'Not found' });
@@ -76,6 +111,7 @@ router.get('/:id', async (req, res) => {
       `SELECT * FROM campaign_payment_terms WHERE campaign_id = $1 ORDER BY created_at`, [req.params.id]
     );
 
+    delete camp.rows[0].brief_file;
     res.json({ ...camp.rows[0], influencers: influencers.rows, payments: payments.rows, payment_terms: paymentTerms.rows });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });

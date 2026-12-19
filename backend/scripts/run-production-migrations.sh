@@ -30,7 +30,8 @@ psql "$database_url" -v ON_ERROR_STOP=1 \
   -f "$repo_root/backend/migrations/003_add_influencer_columns.sql" \
   -f "$repo_root/backend/migrations/004_payment_invoice.sql" \
   -f "$repo_root/backend/migrations/005_client_invoice.sql" \
-  -f "$repo_root/backend/migrations/006_campaign_attachments.sql"
+  -f "$repo_root/backend/migrations/006_campaign_attachments.sql" \
+  -f "$repo_root/backend/migrations/007_campaign_briefs.sql"
 
 echo 'Migration completed. The legacy influencers table was not dropped.'
 echo 'Running a platform row-count verification...'

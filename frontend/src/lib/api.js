@@ -42,8 +42,12 @@ export const campaigns = {
   addInfluencer: (id, data) => api.post(`/campaigns/${id}/influencers`, data),
   updateInfluencer: (id, ciId, data) => api.put(`/campaigns/${id}/influencers/${ciId}`, data),
   bulkAddInfluencers: (id, file) => { const fd = new FormData(); fd.append('file', file); return api.post(`/campaigns/${id}/influencers/bulk`, fd); },
-  uploadBrief: (id, file) => { const fd = new FormData(); fd.append('brief', file); return api.post(`/campaigns/${id}/brief`, fd); },
-  briefUrl: (id) => `${process.env.REACT_APP_API_URL || '/api'}/campaigns/${id}/brief`,
+  uploadBriefs: (id, files) => {
+    const data = new FormData();
+    files.forEach(file => data.append('brief', file));
+    return api.post(`/campaigns/${id}/briefs`, data);
+  },
+  downloadBrief: (id, fileId) => api.get(`/campaigns/${id}/${fileId ? 'briefs/' + fileId : 'brief'}`, { responseType: 'blob' }),
   addPaymentTerm: (id, data) => api.post(`/campaigns/${id}/payment-terms`, data),
   updatePaymentTerm: (id, termId, data) => api.put(`/campaigns/${id}/payment-terms/${termId}`, data),
   deletePaymentTerm: (id, termId) => api.delete(`/campaigns/${id}/payment-terms/${termId}`),
