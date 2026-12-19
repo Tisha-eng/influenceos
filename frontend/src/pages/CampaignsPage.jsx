@@ -14,17 +14,42 @@ export function CampaignsPage() {
   const qc = useQueryClient();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY);
+  const [briefFiles, setBriefFiles] = useState([]);
   const [filter, setFilter] = useState('');
 
   const { data: campaigns = [], isLoading } = useQuery({ queryKey: ['campaigns', filter], queryFn: () => campApi.list(filter ? { status: filter } : {}) });
   const { data: clients = [] } = useQuery({ queryKey: ['clients'], queryFn: clientApi.list });
 
   const createMut = useMutation({
-    mutationFn: campApi.create,
-    onSuccess: () => { qc.invalidateQueries(['campaigns']); setShowForm(false); setForm(EMPTY); toast.success('Campaign created'); },
+    mutationFn: async ({ fields, file }) => {
+      const campaign = await campApi.create({ ...fields, client_id: fields.client_id || null });
+      if (file.length) {
+        try {
+          await campApi.uploadBriefs(campaign.id, file);
+        } catch {
+          return { retryId: campaign.id };
+        }
+      }
+      return {};
+    },
+    onSuccess: ({ retryId }) => {
+      qc.invalidateQueries(['campaigns']);
+      setShowForm(false);
+      setForm(EMPTY);
+      setBriefFiles([]);
+      if (retryId) {
+        toast.error('Campaign created, but the brief upload failed. Retry with Add briefs.', { duration: 8000 });
+        navigate('/campaigns/' + retryId);
+      } else toast.success('Campaign created');
+    },
     onError: e => toast.error(e),
   });
 
+  const closeForm = () => {
+    if (createMut.isPending) return;
+    setBriefFiles([]);
+    setShowForm(false);
+  };
   const f = k => v => setForm(p => ({ ...p, [k]: v }));
   const statuses = ['planning', 'active', 'completed', 'paused', 'cancelled'];
 
@@ -90,7 +115,7 @@ export function CampaignsPage() {
       </div>
 
       {showForm && (
-        <Modal title="New Campaign" onClose={() => setShowForm(false)}>
+        <Modal title="New Campaign" onClose={closeForm}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div style={{ gridColumn: '1/-1' }}><Input label="Campaign Name *" value={form.name} onChange={f('name')} placeholder="Diwali Collection 2024" /></div>
             <Select label="Client" value={form.client_id} onChange={f('client_id')} options={clients.map(c => ({ value: c.id, label: c.name }))} placeholder="Select client" />
@@ -102,14 +127,29 @@ export function CampaignsPage() {
             <Input label="End Date" type="date" value={form.end_date} onChange={f('end_date')} />
             <Input label="Goal Reach (KPI)" type="number" value={form.goal_reach} onChange={f('goal_reach')} placeholder="e.g. 4500000" />
             <div style={{ gridColumn: '1/-1' }}>
-              <label style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 4 }}>Brief</label>
-              <textarea value={form.brief} onChange={e => f('brief')(e.target.value)} rows={3}
-                style={{ width: '100%', fontSize: 13, padding: '7px 10px', borderRadius: 7, border: '1px solid #d1d5db', fontFamily: 'inherit', resize: 'vertical', boxSizing: 'border-box' }} />
+              <label htmlFor="new-briefs" style={{ fontSize: 13, display: 'block', marginBottom: 6 }}>Brief attachments</label>
+              <input id="new-briefs" type="file" multiple disabled={createMut.isPending}
+                style={{ maxWidth: '100%' }} onChange={e => {
+                  const files = [...briefFiles, ...e.target.files];
+                  e.target.value = '';
+                  if (files.length > 5 || files.some(file => !file.size || file.size > 10 * 1024 * 1024)) {
+                    toast.error('Choose up to 5 non-empty files, 10 MB each.');
+                    return;
+                  }
+                  setBriefFiles(files);
+                }} />
+              <p style={{ fontSize: 12, color: '#666' }}>Optional · Up to 5 files at a time · 10 MB each</p>
+              {briefFiles.map((file, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
+                  <span style={{ flex: 1, overflowWrap: 'anywhere', fontSize: 13 }}>{file.name}</span>
+                  <Btn disabled={createMut.isPending} onClick={() => setBriefFiles(briefFiles.filter((_, j) => j !== i))}>Remove</Btn>
+                </div>
+              ))}
             </div>
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-            <Btn onClick={() => setShowForm(false)}>Cancel</Btn>
-            <Btn variant="primary" onClick={() => createMut.mutate(form)} disabled={!form.name || createMut.isPending}>
+            <Btn disabled={createMut.isPending} onClick={closeForm}>Cancel</Btn>
+            <Btn variant="primary" onClick={() => createMut.mutate({ fields: form, file: briefFiles })} disabled={!form.name || createMut.isPending}>
               {createMut.isPending ? 'Creating…' : 'Create Campaign'}
             </Btn>
           </div>

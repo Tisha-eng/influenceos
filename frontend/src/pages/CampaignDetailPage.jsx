@@ -14,6 +14,7 @@ export default function CampaignDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const [expanded, setExpanded] = useState(false);
   const [showAddInf, setShowAddInf] = useState(false);
   const [infSearch, setInfSearch] = useState('');
   const [addForm, setAddForm] = useState({ influencer_id: '', agreed_rate: '', content_type: 'reel', deliverable_count: 1, genre: '' });
@@ -63,8 +64,8 @@ export default function CampaignDetailPage() {
   });
 
   const briefMut = useMutation({
-    mutationFn: file => campApi.uploadBrief(id, file),
-    onSuccess: () => { qc.invalidateQueries(['campaign', id]); toast.success('Brief attached'); },
+    mutationFn: files => campApi.uploadBriefs(id, files),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['campaign', id] }); toast.success('Briefs added'); },
     onError: e => toast.error(e),
   });
   const bulkMut = useMutation({
@@ -76,6 +77,7 @@ export default function CampaignDetailPage() {
   if (isLoading) return <div style={{ color: '#888', padding: 40 }}>Loading…</div>;
   if (!camp) return <div style={{ color: '#888', padding: 40 }}>Campaign not found.</div>;
 
+  const briefs = [...(camp.briefs || []), ...(camp.brief_filename ? [{ id: null, filename: camp.brief_filename }] : [])];
   const updateCI = (ci, patch) => updateCIMut.mutate({ ciId: ci.id, data: { status: ci.assignment_status, genre: ci.genre, utm_link: ci.utm_link, live_url: ci.live_url, live_date: ci.live_date, comments: ci.comments, notes: ci.notes, ...patch } });
 
   return (
@@ -111,11 +113,46 @@ export default function CampaignDetailPage() {
       </div>
 
       <Card style={{ marginBottom: 18 }}>
-        <div style={{ fontSize: 11, color: '#888', fontWeight: 500, marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Brief</div>
-        {camp.brief && <div style={{ fontSize: 13, marginBottom: 8 }}>{camp.brief}</div>}
-        {camp.brief_filename && <a href={`${campApi.briefUrl(id)}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer" style={{ color: '#4f46e5', fontSize: 12 }}>{camp.brief_filename}</a>}
-        <input ref={briefFileRef} type="file" style={{ display: 'none' }} onChange={e => e.target.files[0] && briefMut.mutate(e.target.files[0])} />
-        <Btn onClick={() => briefFileRef.current?.click()}><Upload size={13} /> {camp.brief_filename ? 'Replace attachment' : 'Attach file'}</Btn>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <strong style={{ fontSize: 15, fontWeight: 600 }}>Campaign briefs</strong>
+            <span style={{ background: '#eef2ff', color: '#4338ca', borderRadius: 14, padding: '3px 9px', fontSize: 12 }}>{briefs.length} {briefs.length === 1 ? 'file' : 'files'}</span>
+          </div>
+          <input ref={briefFileRef} type="file" multiple hidden onChange={e => {
+            const files = Array.from(e.target.files);
+            e.target.value = '';
+            if (!files.length) return;
+            if (files.length > 5 || files.some(f => !f.size || f.size > 10485760)) return toast.error('Choose up to 5 non-empty files, 10 MB each.');
+            briefMut.mutate(files);
+          }} />
+          <Btn variant="primary" disabled={briefMut.isPending} onClick={() => briefFileRef.current?.click()}><Upload size={13} /> {briefMut.isPending ? 'Uploading…' : 'Add briefs'}</Btn>
+        </div>
+        <p style={{ fontSize: 12, color: '#666' }}>Up to 5 files per upload · 10 MB each · Existing files stay saved</p>
+        {camp.brief && <div style={{ fontSize: 13, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', marginBottom: 12 }}>
+          {camp.brief.split(/(https?:\/\/[^\s]+)/gi).map((part, i) => i % 2 ?
+            <a key={i} href={part} style={{ color: '#4338ca', textUnderlineOffset: 3, fontWeight: 500 }} target="_blank" rel="noreferrer">{/^https:\/\/docs\.google\.com\/spreadsheets\//i.test(part) ? 'Open Google Sheet ↗' : part}</a> : part)}
+        </div>}
+        <div style={{ maxHeight: 320, overflowY: 'auto', paddingRight: 6, scrollbarGutter: 'stable' }} key={expanded ? 'all' : 'recent'}>
+        {(expanded ? briefs : briefs.slice(0, 3)).map(file => (
+          <div key={file.id || 'legacy'} style={{ borderTop: '1px solid #eee', padding: '12px 0', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
+            <span style={{ display: 'flex', gap: 8, flex: '1 1 180px', minWidth: 0, alignItems: 'center', fontSize: 13 }}>
+              <FileText size={16} style={{ color: '#4f46e5', flexShrink: 0 }} />
+              <span title={file.filename} style={{ overflowWrap: 'anywhere', lineHeight: 1.5 }}>{file.filename}</span>
+            </span>
+            <Btn size="sm" onClick={async () => {
+              try {
+                const blob = await campApi.downloadBrief(id, file.id);
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = file.filename;
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+              } catch { toast.error('Could not download brief'); }
+            }}>Download</Btn>
+          </div>
+        ))}
+        </div>
+        {briefs.length > 3 && <Btn onClick={() => setExpanded(value => !value)}>{expanded ? 'Show fewer' : 'Show all ' + briefs.length + ' files'}</Btn>}
       </Card>
 
       {/* Influencer tracking table */}
