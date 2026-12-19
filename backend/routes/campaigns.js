@@ -97,7 +97,7 @@ router.get('/:id', async (req, res) => {
     if (!camp.rows.length) return res.status(404).json({ error: 'Not found' });
 
     const influencers = await db.query(
-      `SELECT ci.*, i.name, i.platform, i.platform_link, i.domain, i.followers, i.avg_views, i.rate
+      `SELECT ci.*, ci.status AS assignment_status, i.name, i.platform, i.platform_link, i.domain, i.followers, i.avg_views, i.rate
        FROM campaign_influencers ci JOIN influencers i ON i.id = ci.influencer_id
        WHERE ci.campaign_id = $1 ORDER BY ci.created_at`, [req.params.id]
     );
@@ -175,27 +175,24 @@ router.post('/:id/influencers/bulk', upload.single('file'), async (req, res) => 
   try {
     if (!req.file) return res.status(400).json({ error: 'No spreadsheet uploaded' });
     const XLSX = require('xlsx');
-    const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
+    const workbook = XLSX.read(req.file.buffer, { type: 'buffer', raw: true });
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
     if (!rows.length) return res.status(400).json({ error: 'Spreadsheet is empty' });
-    let added = 0;
-    const missing = [];
-    for (const row of rows) {
-      const name = row.Name || row.name || row['Influencer Name'];
-      const platform = row.Platform || row.platform;
-      const match = await db.query(
-        `SELECT id FROM influencers WHERE LOWER(name)=LOWER($1) AND ($2::text IS NULL OR LOWER(platform)=LOWER($2)) LIMIT 1`,
-        [name, platform || null]
-      );
-      if (!match.rows.length) { missing.push(name || '(unnamed row)'); continue; }
-      await db.query(
-        `INSERT INTO campaign_influencers (campaign_id, influencer_id, agreed_rate, content_type, deliverable_count, genre, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (campaign_id, influencer_id) DO NOTHING`,
-        [req.params.id, match.rows[0].id, Number(row['Agreed Rate'] || row.agreed_rate || 0), row['Content Type'] || row.content_type || null, Number(row['Deliverable Count'] || row.deliverable_count || 1), row.Genre || row.genre || null, row.Notes || row.notes || null]
-      );
-      added++;
-    }
-    res.status(201).json({ added, missing });
+    const client = await db.getClient();
+    try {
+      await client.query('BEGIN');
+      const campaign = await client.query('SELECT id FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
+      if (!campaign.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Campaign not found' });
+      }
+      const result = await require('../campaignImport').importRows(client, req.params.id, rows, workbook.Workbook?.WBProps?.date1904);
+      await client.query('COMMIT');
+      res.status(201).json(result);
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally { client.release(); }
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

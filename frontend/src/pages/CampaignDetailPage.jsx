@@ -22,6 +22,7 @@ export default function CampaignDetailPage() {
   const [termForm, setTermForm] = useState({ package_name: '', term_label: '', percentage: '', due_date: '', amount: '', gst: '', due_amount: '', status: 'pending' });
   const termFileRefs = useRef({});
   const briefFileRef = useRef(null);
+  const [importReport, setImportReport] = useState(null);
   const bulkFileRef = useRef(null);
 
   const { data: camp, isLoading } = useQuery({ queryKey: ['campaign', id], queryFn: () => campApi.get(id) });
@@ -70,7 +71,13 @@ export default function CampaignDetailPage() {
   });
   const bulkMut = useMutation({
     mutationFn: file => campApi.bulkAddInfluencers(id, file),
-    onSuccess: result => { qc.invalidateQueries(['campaign', id]); toast.success(`${result.added} influencers added${result.missing?.length ? `, ${result.missing.length} not found` : ''}`); },
+    onSuccess: result => {
+      qc.invalidateQueries({ queryKey: ['campaign', id] });
+      qc.invalidateQueries({ queryKey: ['influencers'] });
+      setImportReport(result);
+      if (result.skipped) toast('Review skipped rows below');
+      else toast.success('Import complete');
+    },
     onError: e => toast.error(e),
   });
 
@@ -159,8 +166,21 @@ export default function CampaignDetailPage() {
       <Card style={{ padding: 0, marginBottom: 18 }}>
         <div style={{ padding: '14px 18px', borderBottom: '1px solid #e8e8e6', fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           Influencers ({camp.influencers?.length || 0})
-          <><input ref={bulkFileRef} type="file" accept=".csv,.xlsx,.xls" style={{ display: 'none' }} onChange={e => e.target.files[0] && bulkMut.mutate(e.target.files[0])} /><Btn onClick={() => bulkFileRef.current?.click()}><Upload size={13} /> Bulk upload</Btn></>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+            <a href="/campaign-influencers.csv" download style={{ color: '#4338ca', fontSize: 12 }}>Download template</a>
+            <input ref={bulkFileRef} type="file" accept=".csv,.xlsx,.xls" hidden onChange={e => {
+              const file = e.target.files[0];
+              e.target.value = '';
+              setImportReport(null);
+              if (file) bulkMut.mutate(file);
+            }} />
+            <Btn disabled={bulkMut.isPending} onClick={() => bulkFileRef.current?.click()}><Upload size={13} /> {bulkMut.isPending ? 'Importing…' : 'Bulk upload'}</Btn>
+          </div>
         </div>
+        {importReport && <div role="status" style={{ padding: 12, background: '#f8fafc', fontSize: 13, maxHeight: 160, overflowY: 'auto' }}>
+          {importReport.added} added · {importReport.updated || 0} updated · {importReport.skipped || 0} skipped
+          {importReport.errors?.map(item => <div key={item.row}>Row {item.row} — {item.message}</div>)}
+        </div>}
         <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead>
@@ -173,7 +193,7 @@ export default function CampaignDetailPage() {
           <tbody>
             {!camp.influencers?.length && <tr><td colSpan={10} style={{ padding: 28, textAlign: 'center', color: '#aaa' }}>No influencers added yet.</td></tr>}
             {camp.influencers?.map(ci => (
-              <tr key={ci.id} style={{ borderBottom: '1px solid #f3f3f1' }}>
+              <tr key={JSON.stringify([ci.id, ci.genre, ci.utm_link, ci.live_date, ci.comments])} style={{ borderBottom: '1px solid #f3f3f1' }}>
                 <td style={{ padding: '10px 14px', fontWeight: 500 }}>{ci.name}</td>
                 <td style={{ padding: '10px 14px' }}>
                   {ci.platform_link ? <a href={ci.platform_link} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#4f46e5' }}>Profile</a> : <span style={{ color: '#ccc' }}>—</span>}
