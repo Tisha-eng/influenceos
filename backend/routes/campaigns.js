@@ -21,6 +21,18 @@ function ensureBriefs() {
   return schemaReady;
 }
 
+router.post('/:id/brief-text', async (req, res, next) => {
+  const text = typeof req.body?.text === 'string' && req.body.text.trim();
+  if (!text || text.length > 50000) return res.status(400).json({ error: 'Enter up to 50,000 characters.' });
+  try {
+    const result = await db.query(
+      "UPDATE campaigns SET brief=concat_ws(E'\\n\\n', NULLIF(brief, ''), $2::text) WHERE id=$1 RETURNING id",
+      [req.params.id, text]);
+    if (!result.rows.length) return res.sendStatus(404);
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
 // Keep legacy files readable. New uploads always append, including from older clients.
 const briefsUpload = upload.array('brief', 5);
 router.post(['/:id/briefs', '/:id/brief'], (req, res) => {
@@ -33,7 +45,7 @@ router.post(['/:id/briefs', '/:id/brief'], (req, res) => {
       const values = [req.params.id];
       const rows = req.files.map(file => {
         values.push(file.originalname, file.buffer);
-        return `($1, ${values.length - 1}, ${values.length})`;
+        return `($1, $${values.length - 1}, $${values.length})`;
       });
       const result = await db.query(
         `INSERT INTO campaign_briefs (campaign_id, filename, content) VALUES ${rows.join(',')} RETURNING id, filename`, values);
@@ -46,7 +58,7 @@ router.get('/:id/briefs/:briefId', async (req, res, next) => {
   try {
     const { rows } = await db.query('SELECT filename, content FROM campaign_briefs WHERE campaign_id=$1 AND id=$2', [req.params.id, req.params.briefId]);
     if (!rows.length) return res.sendStatus(404);
-    res.attachment(rows[0].filename).type('application/octet-stream').send(rows[0].content);
+    res.attachment(rows[0].filename).type('application/octet-stream').send(Buffer.from(rows[0].content));
   } catch (err) { next(err); }
 });
 

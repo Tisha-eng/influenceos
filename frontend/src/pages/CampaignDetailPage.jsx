@@ -21,6 +21,18 @@ export default function CampaignDetailPage() {
   const [showAddTerm, setShowAddTerm] = useState(false);
   const [termForm, setTermForm] = useState({ package_name: '', term_label: '', percentage: '', due_date: '', amount: '', gst: '', due_amount: '', status: 'pending' });
   const termFileRefs = useRef({});
+  const [writing, setWriting] = useState(false);
+  const [draft, setDraft] = useState('');
+  const textMut = useMutation({
+    mutationFn: text => campApi.addBriefText(id, text),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['campaign', id] });
+      setDraft('');
+      setWriting(false);
+      toast.success('Brief text added');
+    },
+    onError: e => toast.error(e),
+  });
   const briefFileRef = useRef(null);
   const [importReport, setImportReport] = useState(null);
   const bulkFileRef = useRef(null);
@@ -132,10 +144,22 @@ export default function CampaignDetailPage() {
             if (files.length > 5 || files.some(f => !f.size || f.size > 10485760)) return toast.error('Choose up to 5 non-empty files, 10 MB each.');
             briefMut.mutate(files);
           }} />
-          <Btn variant="primary" disabled={briefMut.isPending} onClick={() => briefFileRef.current?.click()}><Upload size={13} /> {briefMut.isPending ? 'Uploading…' : 'Add briefs'}</Btn>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <Btn onClick={() => setWriting(true)}><Plus size={14} /> Add text</Btn>
+          <Btn variant="primary" disabled={briefMut.isPending} onClick={() => briefFileRef.current?.click()}><Upload size={13} /> {briefMut.isPending ? 'Uploading…' : 'Add files'}</Btn>
+          </div>
+          {writing && <Modal title="Add brief text" onClose={() => !textMut.isPending && setWriting(false)}>
+            <textarea autoFocus aria-label="Brief text" rows={7} maxLength={50000} value={draft} disabled={textMut.isPending} onChange={e => setDraft(e.target.value)}
+              placeholder="Paste instructions or links here"
+              style={{ width: '100%', boxSizing: 'border-box', padding: 12, borderRadius: 8, border: '1px solid #d1d5db', font: 'inherit', fontSize: 14, lineHeight: 1.6, resize: 'vertical' }} />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <Btn disabled={textMut.isPending} onClick={() => { setWriting(false); setDraft(''); }}>Cancel</Btn>
+              <Btn variant="primary" disabled={!draft.trim() || textMut.isPending} onClick={() => textMut.mutate(draft.trim())}>{textMut.isPending ? 'Saving…' : 'Save text'}</Btn>
+            </div>
+          </Modal>}
         </div>
         <p style={{ fontSize: 12, color: '#666' }}>Up to 5 files per upload · 10 MB each · Existing files stay saved</p>
-        {camp.brief && <div style={{ fontSize: 13, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', marginBottom: 12 }}>
+        {camp.brief && <div style={{ fontSize: 13, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', lineHeight: 1.6, maxHeight: 220, overflowY: 'auto', marginBottom: 12 }}>
           {camp.brief.split(/(https?:\/\/[^\s]+)/gi).map((part, i) => i % 2 ?
             <a key={i} href={part} style={{ color: '#4338ca', textUnderlineOffset: 3, fontWeight: 500 }} target="_blank" rel="noreferrer">{/^https:\/\/docs\.google\.com\/spreadsheets\//i.test(part) ? 'Open Google Sheet ↗' : part}</a> : part)}
         </div>}

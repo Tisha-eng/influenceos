@@ -127,6 +127,9 @@ export function CampaignsPage() {
             <Input label="End Date" type="date" value={form.end_date} onChange={f('end_date')} />
             <Input label="Goal Reach (KPI)" type="number" value={form.goal_reach} onChange={f('goal_reach')} placeholder="e.g. 4500000" />
             <div style={{ gridColumn: '1/-1' }}>
+              <label htmlFor="brief-text" style={{ fontSize: 13 }}>Brief text</label>
+              <textarea id="brief-text" rows={4} maxLength={50000} placeholder="Paste instructions or links here" value={form.brief} onChange={e => f('brief')(e.target.value)}
+                style={{ display: 'block', boxSizing: 'border-box', width: '100%', margin: '6px 0 14px', padding: 10, font: 'inherit', fontSize: 13, resize: 'vertical', borderRadius: 8, border: '1px solid #d1d5db' }} />
               <label htmlFor="new-briefs" style={{ fontSize: 13, display: 'block', marginBottom: 6 }}>Brief attachments</label>
               <input id="new-briefs" type="file" multiple disabled={createMut.isPending}
                 style={{ maxWidth: '100%' }} onChange={e => {
