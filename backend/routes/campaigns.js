@@ -58,7 +58,7 @@ router.get('/:id/briefs/:briefId', async (req, res, next) => {
   try {
     const { rows } = await db.query('SELECT filename, content FROM campaign_briefs WHERE campaign_id=$1 AND id=$2', [req.params.id, req.params.briefId]);
     if (!rows.length) return res.sendStatus(404);
-    res.attachment(rows[0].filename).type('application/octet-stream').send(rows[0].content);
+    res.attachment(rows[0].filename).type('application/octet-stream').send(Buffer.from(rows[0].content));
   } catch (err) { next(err); }
 });
 
