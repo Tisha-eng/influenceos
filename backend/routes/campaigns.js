@@ -188,7 +188,7 @@ router.post('/:id/influencers/bulk', upload.single('file'), async (req, res) => 
     if (!req.file) return res.status(400).json({ error: 'No spreadsheet uploaded' });
     const XLSX = require('xlsx');
     const workbook = XLSX.read(req.file.buffer, { type: 'buffer', raw: true });
-    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+    const rows = require('../campaignImport').readRows(workbook.Sheets[workbook.SheetNames[0]]);
     if (!rows.length) return res.status(400).json({ error: 'Spreadsheet is empty' });
     const client = await db.getClient();
     try {

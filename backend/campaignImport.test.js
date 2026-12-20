@@ -2,6 +2,27 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const XLSX = require('xlsx');
 const { parseRow, importRows } = require('./campaignImport');
+test('ten labelled Excel hyperlinks resolve to existing profiles, including stored handles',async()=>{
+  const sheet=XLSX.utils.aoa_to_sheet([['Campaign roster'],['Influencer','SM Link','Platform','Comments'],
+    ...Array.from({length:10},(_,i)=>['Alias '+i,'Profile','IG','Ready'])]);
+  const people=Array.from({length:10},(_,i)=>{
+    XLSX.utils.cell_set_hyperlink(sheet['B'+(i+3)],'https://www.instagram.com/creator'+i+'/?ref=sheet');
+    return {id:i+1,name:'Existing '+i,platform:'Instagram',platform_link:'@creator'+i};
+  });
+  const book=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book,sheet,'Roster');
+  const copy=XLSX.read(XLSX.write(book,{type:'buffer',bookType:'xlsx'}),{type:'buffer'});
+  const rows=require('./campaignImport').readRows(copy.Sheets.Roster);
+  const ids=[];
+  const client={query:async(sql,args)=>{
+    if(sql.startsWith('SELECT'))return {rows:people};
+    if(sql.startsWith('INSERT INTO campaign_influencers')){ids.push(args[1]);return {rows:[{inserted:true}]};}
+    if(sql.includes('INTO influencers')) throw Error('Unexpected new profile');
+  }};
+  const result=await importRows(client,'campaign',rows);
+  assert.deepEqual(result,{added:10,updated:0,skipped:0,errors:[]});
+  assert.deepEqual(ids,people.map(p=>p.id));
+});
 const source = { Name:'Asha', 'SM Link':'https://instagram.com/asha', Platform:'Instagram',
   Deliverables:'Reel ×2', Genre:'Education', Status:'Live', 'UTM Link':'https://example.org/utm',
   'Live Content Link':'https://example.org/post','Live Date':'31/01/2027', Comments:'Check', 'Agreed Rate':'₹25,000', Notes:'Draft' };
