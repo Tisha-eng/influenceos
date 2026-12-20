@@ -10,11 +10,14 @@ router.use(auth);
 let schemaReady;
 function ensureBriefs() {
   if (!schemaReady) {
-    schemaReady = db.query("SELECT to_regclass('public.campaign_briefs') AS relation")
-      .then(({ rows }) => {
+    schemaReady = db.query("SELECT to_regclass('public.campaign_briefs') AS relation, to_regclass('public.campaign_brief_texts') AS texts")
+      .then(async ({ rows }) => {
         if (!rows[0].relation) {
           const sql = require('fs').readFileSync(require.resolve('../migrations/007_campaign_briefs.sql'), 'utf8');
-          return db.query(sql);
+          await db.query(sql);
+        }
+        if (!rows[0].texts) {
+          await db.query(require('fs').readFileSync(require.resolve('../migrations/008_campaign_brief_texts.sql'), 'utf8'));
         }
       }).catch(error => { schemaReady = null; throw error; });
   }
@@ -25,11 +28,35 @@ router.post('/:id/brief-text', async (req, res, next) => {
   const text = typeof req.body?.text === 'string' && req.body.text.trim();
   if (!text || text.length > 50000) return res.status(400).json({ error: 'Enter up to 50,000 characters.' });
   try {
+    await ensureBriefs();
     const result = await db.query(
-      "UPDATE campaigns SET brief=concat_ws(E'\\n\\n', NULLIF(brief, ''), $2::text) WHERE id=$1 RETURNING id",
+      "INSERT INTO campaign_brief_texts (campaign_id, body) SELECT id, $2 FROM campaigns WHERE id=$1 RETURNING id",
       [req.params.id, text]);
     if (!result.rows.length) return res.sendStatus(404);
     res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
+router.delete('/:id/briefs/:kind/:item', async (req, res, next) => {
+  const { id, kind, item } = req.params;
+  if (!['file', 'text'].includes(kind)) return res.sendStatus(400);
+  try {
+    let result;
+    if (item === 'legacy') {
+      const expected = req.body?.expected;
+      if (!expected || typeof expected !== 'string') return res.sendStatus(400);
+      result = await db.query(kind === 'text'
+        ? 'UPDATE campaigns SET brief=NULL WHERE id=$1 AND brief=$2 RETURNING id'
+        : 'UPDATE campaigns SET brief_file=NULL, brief_filename=NULL, brief_mimetype=NULL WHERE id=$1 AND brief_filename=$2 RETURNING id',
+      [id, expected]);
+    } else {
+      await ensureBriefs();
+      result = await db.query(kind === 'text'
+        ? 'DELETE FROM campaign_brief_texts WHERE campaign_id=$1 AND id=$2 RETURNING id'
+        : 'DELETE FROM campaign_briefs WHERE campaign_id=$1 AND id=$2 RETURNING id', [id,item]);
+    }
+    if (!result.rows.length) return res.status(404).json({ error: 'Brief changed or already removed. Refresh the campaign.' });
+    res.sendStatus(204);
   } catch (err) { next(err); }
 });
 
@@ -103,6 +130,8 @@ router.get('/:id', async (req, res) => {
     const camp = await db.query(
       `SELECT c.*, ${ready ? `COALESCE((SELECT json_agg(json_build_object('id', b.id, 'filename', b.filename)
          ORDER BY b.created_at DESC, b.id) FROM campaign_briefs b WHERE b.campaign_id=c.id), '[]')` : `'[]'::json`} AS briefs,
+         ${ready ? `COALESCE((SELECT json_agg(json_build_object('id', t.id, 'text', t.body)
+         ORDER BY t.created_at DESC) FROM campaign_brief_texts t WHERE t.campaign_id=c.id), '[]')` : `'[]'::json`} AS brief_texts,
          cl.name as client_name, cl.contact_name, cl.contact_email
        FROM campaigns c LEFT JOIN clients cl ON cl.id = c.client_id WHERE c.id=$1`, [req.params.id]
     );

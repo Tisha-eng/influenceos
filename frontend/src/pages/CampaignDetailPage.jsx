@@ -33,6 +33,16 @@ export default function CampaignDetailPage() {
     },
     onError: e => toast.error(e),
   });
+  const [removing, setRemoving] = useState(null);
+  const removeMut = useMutation({
+    mutationFn: target => campApi.deleteBrief(id, target),
+    onSuccess: () => {
+      setRemoving(null);
+      qc.invalidateQueries({ queryKey: ['campaign', id] });
+      toast.success('Brief deleted');
+    },
+    onError: e => toast.error(e),
+  });
   const briefFileRef = useRef(null);
   const [importReport, setImportReport] = useState(null);
   const bulkFileRef = useRef(null);
@@ -97,6 +107,14 @@ export default function CampaignDetailPage() {
   if (!camp) return <div style={{ color: '#888', padding: 40 }}>Campaign not found.</div>;
 
   const briefs = [...(camp.briefs || []), ...(camp.brief_filename ? [{ id: null, filename: camp.brief_filename }] : [])];
+  const texts = [...(camp.brief_texts || []), ...(camp.brief ? [{ id: 'legacy', text: camp.brief }] : [])];
+  const deleteButton = (kind, item, label) => (
+    <button type="button" aria-label={'Delete ' + kind + ' brief: ' + label.slice(0,60)} title="Delete brief"
+      style={{ color: '#b42318', border: 0, background: 'none', padding: 8, cursor: 'pointer', flexShrink: 0 }}
+      onClick={() => setRemoving({ kind, item, label, expected: item === 'legacy' ? label : undefined })}>
+      <Trash2 size={16} />
+    </button>
+  );
   const updateCI = (ci, patch) => updateCIMut.mutate({ ciId: ci.id, data: { status: ci.assignment_status, genre: ci.genre, utm_link: ci.utm_link, live_url: ci.live_url, live_date: ci.live_date, comments: ci.comments, notes: ci.notes, ...patch } });
 
   return (
@@ -159,10 +177,23 @@ export default function CampaignDetailPage() {
           </Modal>}
         </div>
         <p style={{ fontSize: 12, color: '#666' }}>Up to 5 files per upload · 10 MB each · Existing files stay saved</p>
-        {camp.brief && <div style={{ fontSize: 13, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', lineHeight: 1.6, maxHeight: 220, overflowY: 'auto', marginBottom: 12 }}>
-          {camp.brief.split(/(https?:\/\/[^\s]+)/gi).map((part, i) => i % 2 ?
+        {removing && <Modal title="Delete brief?" onClose={() => !removeMut.isPending && setRemoving(null)}>
+          <p>{removing.item === 'legacy' && removing.kind === 'text' ? 'This older brief is saved as one block. All text and links shown below will be removed together.' : 'Only the selected brief will be permanently removed.'}</p>
+          <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 220, overflow: 'auto', padding: 12, background: '#f8fafc' }}>{removing.label}</div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
+            <Btn disabled={removeMut.isPending} onClick={() => setRemoving(null)}>Cancel</Btn>
+            <Btn style={{ color: 'white', background: '#b42318' }} disabled={removeMut.isPending} onClick={() => removeMut.mutate(removing)}>Delete brief</Btn>
+          </div>
+        </Modal>}
+        <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+        {texts.map(entry => <div key={entry.id} style={{ display: 'flex', gap: 12, alignItems: 'flex-start', borderTop: '1px solid #eee', paddingTop: 10 }}>
+          <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', lineHeight: 1.6, maxHeight: 220, overflowY: 'auto', marginBottom: 12 }}>
+          {entry.text.split(/(https?:\/\/[^\s]+)/gi).map((part, i) => i % 2 ?
             <a key={i} href={part} style={{ color: '#4338ca', textUnderlineOffset: 3, fontWeight: 500 }} target="_blank" rel="noreferrer">{/^https:\/\/docs\.google\.com\/spreadsheets\//i.test(part) ? 'Open Google Sheet ↗' : part}</a> : part)}
-        </div>}
+          </div>
+          {deleteButton('text', entry.id, entry.text)}
+        </div>)}
+        </div>
         <div style={{ maxHeight: 320, overflowY: 'auto', paddingRight: 6, scrollbarGutter: 'stable' }} key={expanded ? 'all' : 'recent'}>
         {(expanded ? briefs : briefs.slice(0, 3)).map(file => (
           <div key={file.id || 'legacy'} style={{ borderTop: '1px solid #eee', padding: '12px 0', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
@@ -180,6 +211,7 @@ export default function CampaignDetailPage() {
                 setTimeout(() => URL.revokeObjectURL(link.href), 30000);
               } catch { toast.error('Could not download brief'); }
             }}>Download</Btn>
+            {deleteButton('file', file.id || 'legacy', file.filename)}
           </div>
         ))}
         </div>
