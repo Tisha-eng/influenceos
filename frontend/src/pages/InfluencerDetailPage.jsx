@@ -9,6 +9,17 @@ import toast from 'react-hot-toast';
 const CATEGORIES = ['nano', 'micro', 'macro', 'mega'];
 const PLATFORMS = ['YT', 'Instagram', 'LinkedIn'];
 
+const Row = ({ label, value, field, type = 'text', options, editing, form, f }) => (
+  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px 12px', padding: '8px 0', borderBottom: '1px solid #f3f3f1' }}>
+    <span style={{ fontSize: 11, fontWeight: 500, color: '#888', textTransform: 'uppercase', letterSpacing: '0.04em', minWidth: 100 }}>{label}</span>
+    {editing && field ? (
+      options ? <Select value={form[field]} onChange={f(field)} options={options} style={{ fontSize: 13 }} />
+        : <input type={type} value={form[field] ?? ''} onChange={e => f(field)(e.target.value)}
+            style={{ fontSize: 13, padding: '4px 8px', border: '1px solid #d1d5db', borderRadius: 6, fontFamily: 'inherit', textAlign: 'right', width: 180 }} />
+    ) : <span style={{ fontSize: 13, color: '#1a1a1a', fontWeight: 400, minWidth: 0, flex: '1 1 80px', overflowWrap: 'anywhere', textAlign: 'right' }}>{value || <span style={{ color: '#ccc' }}>—</span>}</span>}
+  </div>
+);
+
 export default function InfluencerDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -48,16 +59,7 @@ export default function InfluencerDetailPage() {
   const startEdit = () => { setForm({ ...inf }); setEditing(true); };
   const f = (k) => (v) => setForm(prev => ({ ...prev, [k]: v }));
 
-  const Row = ({ label, value, field, type = 'text', options }) => (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid #f3f3f1' }}>
-      <span style={{ fontSize: 11, fontWeight: 500, color: '#888', textTransform: 'uppercase', letterSpacing: '0.04em', minWidth: 140 }}>{label}</span>
-      {editing && field ? (
-        options ? <Select value={form[field]} onChange={f(field)} options={options} style={{ fontSize: 13 }} />
-          : <input type={type} value={form[field] ?? ''} onChange={e => f(field)(e.target.value)}
-              style={{ fontSize: 13, padding: '4px 8px', border: '1px solid #d1d5db', borderRadius: 6, fontFamily: 'inherit', textAlign: 'right', width: 180 }} />
-      ) : <span style={{ fontSize: 13, color: '#1a1a1a', fontWeight: 400 }}>{value || <span style={{ color: '#ccc' }}>—</span>}</span>}
-    </div>
-  );
+
 
   return (
     <div>
@@ -96,28 +98,28 @@ export default function InfluencerDetailPage() {
         {/* Profile */}
         <Card>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Profile</div>
-          <Row label="Category" value={inf.category} field="category" options={CATEGORIES} />
-          <Row label="Domain" value={inf.domain} field="domain" />
-          <Row label="Platform" value={inf.platform} field="platform" options={PLATFORMS} />
-          <Row label="Platform Link" value={inf.platform_link} field="platform_link" />
-          <Row label="Region" value={inf.region} field="region" />
-          <Row label="Language" value={inf.language} field="language" />
+          <Row editing={editing} form={form} f={f} label="Category" value={inf.category} field="category" options={CATEGORIES} />
+          <Row editing={editing} form={form} f={f} label="Domain" value={inf.domain} field="domain" />
+          <Row editing={editing} form={form} f={f} label="Platform" value={inf.platform} field="platform" options={PLATFORMS} />
+          <Row editing={editing} form={form} f={f} label="Platform Link" value={inf.platform_link} field="platform_link" />
+          <Row editing={editing} form={form} f={f} label="Region" value={inf.region} field="region" />
+          <Row editing={editing} form={form} f={f} label="Language" value={inf.language} field="language" />
         </Card>
 
         {/* Stats */}
         <Card>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Stats & Rates</div>
-          <Row label="Followers" value={fmtNum(inf.followers)} field="followers" type="number" />
-          <Row label="Average Views" value={fmtNum(inf.avg_views)} field="avg_views" type="number" />
-          <Row label="Rate" value={fmtINR(inf.rate)} field="rate" type="number" />
-          <Row label="Deliverables" value={inf.deliverables} field="deliverables" />
+          <Row editing={editing} form={form} f={f} label="Followers" value={fmtNum(inf.followers)} field="followers" type="number" />
+          <Row editing={editing} form={form} f={f} label="Average Views" value={fmtNum(inf.avg_views)} field="avg_views" type="number" />
+          <Row editing={editing} form={form} f={f} label="Rate" value={fmtINR(inf.rate)} field="rate" type="number" />
+          <Row editing={editing} form={form} f={f} label="Deliverables" value={inf.deliverables} field="deliverables" />
         </Card>
 
         {/* Contact */}
         <Card>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Contact</div>
-          <Row label="Phone Number" value={inf.phone_number} field="phone_number" />
-          <Row label="Manager Phone" value={inf.manager_phone} field="manager_phone" />
+          <Row editing={editing} form={form} f={f} label="Phone Number" value={inf.phone_number} field="phone_number" />
+          <Row editing={editing} form={form} f={f} label="Manager Phone" value={inf.manager_phone} field="manager_phone" />
         </Card>
 
         {/* Campaigns */}
