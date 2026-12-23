@@ -6,6 +6,16 @@ import { Card, Badge, Btn, Input, statusColor, fmtINR } from '../components/ui';
 import { ArrowLeft, Edit2, Save, X, Building2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
+const Row = ({ label, value, field, type = 'text', editing, form, f }) => (
+  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px 12px', padding: '8px 0', borderBottom: '1px solid #f3f3f1' }}>
+    <span style={{ fontSize: 11, fontWeight: 500, color: '#888', textTransform: 'uppercase', letterSpacing: '0.04em', minWidth: 100 }}>{label}</span>
+    {editing && field ? (
+      <input aria-label={label} type={type} value={form[field] ?? ''} onChange={e => f(field)(e.target.value)}
+        style={{ fontSize: 13, padding: '4px 8px', border: '1px solid #d1d5db', borderRadius: 6, fontFamily: 'inherit', textAlign: 'right', width: 220, maxWidth: '100%', minWidth: 0 }} />
+    ) : <span style={{ fontSize: 13, color: '#1a1a1a', minWidth: 0, flex: '1 1 120px', overflowWrap: 'anywhere', textAlign: 'right' }}>{value || <span style={{ color: '#ccc' }}>—</span>}</span>}
+  </div>
+);
+
 export default function ClientDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -27,15 +37,7 @@ export default function ClientDetailPage() {
   const startEdit = () => { setForm({ ...client }); setEditing(true); };
   const f = (k) => (v) => setForm(prev => ({ ...prev, [k]: v }));
 
-  const Row = ({ label, value, field, type = 'text' }) => (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid #f3f3f1' }}>
-      <span style={{ fontSize: 11, fontWeight: 500, color: '#888', textTransform: 'uppercase', letterSpacing: '0.04em', minWidth: 140 }}>{label}</span>
-      {editing && field ? (
-        <input type={type} value={form[field] ?? ''} onChange={e => f(field)(e.target.value)}
-          style={{ fontSize: 13, padding: '4px 8px', border: '1px solid #d1d5db', borderRadius: 6, fontFamily: 'inherit', textAlign: 'right', width: 220 }} />
-      ) : <span style={{ fontSize: 13, color: '#1a1a1a' }}>{value || <span style={{ color: '#ccc' }}>—</span>}</span>}
-    </div>
-  );
+
 
   return (
     <div>
@@ -66,14 +68,14 @@ export default function ClientDetailPage() {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
         <Card>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Details</div>
-          <Row label="Company Name" value={client.name} field="name" />
+          <Row editing={editing} form={form} f={f} label="Company Name" value={client.name} field="name" />
         </Card>
 
         <Card>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Contact</div>
-          <Row label="Contact Person" value={client.contact_name} field="contact_name" />
-          <Row label="Email" value={client.contact_email} field="contact_email" type="email" />
-          <Row label="Phone" value={client.contact_phone} field="contact_phone" />
+          <Row editing={editing} form={form} f={f} label="Contact Person" value={client.contact_name} field="contact_name" />
+          <Row editing={editing} form={form} f={f} label="Email" value={client.contact_email} field="contact_email" type="email" />
+          <Row editing={editing} form={form} f={f} label="Phone" value={client.contact_phone} field="contact_phone" />
         </Card>
 
         <Card style={{ gridColumn: '1/-1' }}>
