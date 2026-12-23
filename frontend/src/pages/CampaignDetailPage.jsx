@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { campaigns as campApi, influencers as infApi } from '../lib/api';
 import { Card, Badge, Btn, Input, Select, Modal, statusColor, fmtINR, fmtNum } from '../components/ui';
 import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText } from 'lucide-react';
+import CampaignImport from '../components/CampaignImport';
 import toast from 'react-hot-toast';
 
 const CI_STATUSES = ['outreach', 'script_pending', 'script_approved', 'content_live', 'paid'];
@@ -45,7 +46,6 @@ export default function CampaignDetailPage() {
   });
   const briefFileRef = useRef(null);
   const [importReport, setImportReport] = useState(null);
-  const bulkFileRef = useRef(null);
 
   const { data: camp, isLoading } = useQuery({ queryKey: ['campaign', id], queryFn: () => campApi.get(id) });
   const { data: infResults } = useQuery({ queryKey: ['influencers-search', infSearch], queryFn: () => infApi.list({ search: infSearch, limit: 20 }), enabled: infSearch.length > 1 });
@@ -91,17 +91,13 @@ export default function CampaignDetailPage() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['campaign', id] }); toast.success('Briefs added'); },
     onError: e => toast.error(e),
   });
-  const bulkMut = useMutation({
-    mutationFn: file => campApi.bulkAddInfluencers(id, file),
-    onSuccess: result => {
-      qc.invalidateQueries({ queryKey: ['campaign', id] });
-      qc.invalidateQueries({ queryKey: ['influencers'] });
-      setImportReport(result);
-      if (result.skipped) toast('Review skipped rows below');
-      else toast.success('Import complete');
-    },
-    onError: e => toast.error(e),
-  });
+  function completeImport(result) {
+    qc.invalidateQueries({ queryKey: ['campaign', id] });
+    qc.invalidateQueries({ queryKey: ['influencers'] });
+    setImportReport(result);
+    if (result.skipped) toast('Review skipped rows below');
+    else toast.success('Import complete');
+  }
 
   if (isLoading) return <div style={{ color: '#888', padding: 40 }}>Loading…</div>;
   if (!camp) return <div style={{ color: '#888', padding: 40 }}>Campaign not found.</div>;
@@ -224,13 +220,7 @@ export default function CampaignDetailPage() {
           Influencers ({camp.influencers?.length || 0})
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
             <a href="/campaign-influencers.csv" download style={{ color: '#4338ca', fontSize: 12 }}>Download template</a>
-            <input ref={bulkFileRef} type="file" accept=".csv,.xlsx,.xls" hidden onChange={e => {
-              const file = e.target.files[0];
-              e.target.value = '';
-              setImportReport(null);
-              if (file) bulkMut.mutate(file);
-            }} />
-            <Btn disabled={bulkMut.isPending} onClick={() => bulkFileRef.current?.click()}><Upload size={13} /> {bulkMut.isPending ? 'Importing…' : 'Bulk upload'}</Btn>
+            <CampaignImport key={id} id={id} onComplete={completeImport} />
           </div>
         </div>
         {importReport && <div role="status" style={{ padding: 12, background: '#f8fafc', fontSize: 13, maxHeight: 160, overflowY: 'auto' }}>

@@ -44,7 +44,7 @@ app.use('/api/import', require('./routes/import'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 
 // Health check
-app.get('/health', (req, res) => res.json({ status: 'ok', ts: new Date() }));
+app.get('/health', (req, res) => res.json({ status: 'ok', campaignImportVersion: 2, ts: new Date() }));
 
 // Global error handler
 app.use((err, req, res, next) => {

@@ -41,7 +41,13 @@ export const campaigns = {
   delete: (id) => api.delete(`/campaigns/${id}`),
   addInfluencer: (id, data) => api.post(`/campaigns/${id}/influencers`, data),
   updateInfluencer: (id, ciId, data) => api.put(`/campaigns/${id}/influencers/${ciId}`, data),
-  bulkAddInfluencers: (id, file) => { const fd = new FormData(); fd.append('file', file); return api.post(`/campaigns/${id}/influencers/bulk`, fd); },
+  bulkImport: (id, action, file, plan, selected) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (plan) fd.append('plan', plan);
+    if (selected) fd.append('selected', JSON.stringify(selected));
+    return api.post(`/campaigns/${id}/influencers/bulk/${action}`, fd);
+  },
   deleteBrief: (id, { kind, item, expected }) => api.delete(`/campaigns/${id}/briefs/${kind}/${item}`, { data: { expected } }),
   addBriefText: (id, text) => api.post(`/campaigns/${id}/brief-text`, { text }),
   uploadBriefs: (id, files) => {

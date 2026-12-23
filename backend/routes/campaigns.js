@@ -211,30 +211,65 @@ router.post('/:id/influencers', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// POST /api/campaigns/:id/influencers/bulk — add assignments from CSV/XLSX
-router.post('/:id/influencers/bulk', upload.single('file'), async (req, res) => {
+// Old clients must refresh before any import can write.
+router.post('/:id/influencers/bulk', (req,res)=>res.status(409).json({error:'Refresh the page to preview your upload.'}));
+router.post('/:id/influencers/bulk/:action', upload.single('file'), async (req,res,next)=>{
+  const {action,id}=req.params;
+  const {readRows,previewRows,importRows}=require('../campaignImport');
+  if (!req.file || !['plans','preview','confirm'].includes(action))
+    return res.status(400).json({error:'Choose a spreadsheet and preview it first.'});
+  let workbook, rows, selected;
   try {
-    if (!req.file) return res.status(400).json({ error: 'No spreadsheet uploaded' });
-    const XLSX = require('xlsx');
-    const workbook = XLSX.read(req.file.buffer, { type: 'buffer', raw: true });
-    const rows = require('../campaignImport').readRows(workbook.Sheets[workbook.SheetNames[0]]);
-    if (!rows.length) return res.status(400).json({ error: 'Spreadsheet is empty' });
-    const client = await db.getClient();
-    try {
-      await client.query('BEGIN');
-      const campaign = await client.query('SELECT id FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
-      if (!campaign.rows.length) {
-        await client.query('ROLLBACK');
-        return res.status(404).json({ error: 'Campaign not found' });
-      }
-      const result = await require('../campaignImport').importRows(client, req.params.id, rows, workbook.Workbook?.WBProps?.date1904);
-      await client.query('COMMIT');
-      res.status(201).json(result);
-    } catch (err) {
+    workbook=require('xlsx').read(req.file.buffer,{type:'buffer',raw:true});
+    if (action==='plans') {
+      const plans=workbook.SheetNames.map(name=>({name,count:readRows(workbook.Sheets[name]).length})).filter(p=>p.count);
+      if (!plans.length) return res.status(400).json({error:'No creator tables found. Include Name or SM Link.'});
+      return res.json({plans});
+    }
+    if (!workbook.SheetNames.includes(req.body.plan)) throw Error();
+    rows=readRows(workbook.Sheets[req.body.plan]);
+    if (!rows.length || rows.length>2000) return res.status(400).json({error:'Choose a plan with 1–2,000 creator rows.'});
+    if (action==='confirm') {
+      selected=JSON.parse(req.body.selected);
+      if (!Array.isArray(selected) || !selected.length || selected.some(x=>!x?.source)) throw Error();
+    }
+  } catch { return res.status(400).json({error:'Cannot read the spreadsheet or selection. Choose the file and plan again.'}); }
+  const date1904=workbook.Workbook?.WBProps?.date1904;
+  let client;
+  try {
+    client=await db.getClient();
+    await client.query(action==='confirm'?'BEGIN':'BEGIN READ ONLY');
+    if (action==='confirm') await client.query('LOCK TABLE influencers IN SHARE ROW EXCLUSIVE MODE');
+    const campaign=await client.query('SELECT id FROM campaigns WHERE id=$1'+(action==='confirm'?' FOR UPDATE':''),[id]);
+    if (!campaign.rows.length) {
       await client.query('ROLLBACK');
-      throw err;
-    } finally { client.release(); }
-  } catch (err) { res.status(500).json({ error: err.message }); }
+      return res.status(404).json({error:'Campaign not found'});
+    }
+    const people=(await client.query('SELECT id,name,platform,platform_link FROM influencers')).rows;
+    const assigned=(await client.query('SELECT influencer_id FROM campaign_influencers WHERE campaign_id=$1',[id])).rows;
+    const preview=previewRows(people,rows,date1904,new Set(assigned.map(p=>p.influencer_id)));
+    if (action==='preview') {
+      await client.query('COMMIT');
+      return res.json({rows:preview});
+    }
+    const choices=new Map(selected.map(x=>[x.source,x]));
+    const chosen=rows.filter(r=>choices.has(r.source));
+    const stale=preview.some(p=>{
+      const choice=choices.get(p.source);
+      return choice && (!['new','match','update'].includes(p.status) || p.status!==choice.status ||
+        p.profileId!==choice.profileId || p.name!==choice.name || p.link!==choice.link);
+    });
+    if (stale || chosen.length!==selected.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'The selection or matches changed. Preview again.'});
+    }
+    const result=await importRows(client,id,chosen,date1904,new Map(selected.map(x=>[x.source,x.profileId])));
+    await client.query('COMMIT');
+    res.status(201).json(result);
+  } catch (error) {
+    if (client) await client.query('ROLLBACK');
+    next(error);
+  } finally { client?.release(); }
 });
 
 // PUT /api/campaigns/:id/influencers/:ciId — update assignment status, links, actuals

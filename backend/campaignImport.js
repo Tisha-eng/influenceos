@@ -15,32 +15,64 @@ function profileKey(value, platform) {
   const raw = profileUrl(value, platformKey(platform)).replace(/^https?:\/\//i,'')
     .replace(/^(www|m)\./i,'').split(/[?#]/)[0].replace(/\/+$/, '');
   if (/^youtube\.com\/channel\//i.test(raw)) return raw;
-  return raw.toLowerCase();
+  return raw.toLowerCase().replace(/^(youtube\.com\/@[^/]+)\/(videos|featured|shorts)$/, '$1');
 }
 
+const nameHeaders = new Set(['name','influencername','creatorname','creatorsname','influencer']);
+const linkHeaders = new Set(['smlink','profilelink','platformlink','socialmedialink','instagramlink','handle']);
 function readRows(sheet) {
   if (!sheet?.['!ref']) return [];
   const range = XLSX.utils.decode_range(sheet['!ref']);
-  const headers = new Set(['name','influencername','creatorname','influencer','smlink','profilelink','platformlink','socialmedialink','instagramlink','handle']);
-  for (let r=range.s.r; r<=Math.min(range.e.r,range.s.r+24); r++) {
-    const columns = [];
+  if (range.e.c > 255 || range.e.r > 50000) throw Error('Limit sheets to 256 columns and 50,000 rows.');
+  const cell = (r,c) => r<0 || c<0 ? undefined : sheet[XLSX.utils.encode_cell({r,c})];
+  const rows = [];
+  let groups = [];
+  for (let r=range.s.r; r<=range.e.r; r++) {
+    const labels = [];
     for (let c=range.s.c; c<=range.e.c; c++) {
-      const label = clean(sheet[XLSX.utils.encode_cell({r,c})]?.v);
-      if (label) columns.push({c,label});
+      const label=clean(cell(r,c)?.v);
+      if (label) labels.push({c,label,k:key(label)});
     }
-    if (!columns.some(({label})=>headers.has(key(label)))) continue;
-    const rows=XLSX.utils.sheet_to_json(sheet,{range:r});
-    for (const row of rows) {
-      for (const {c,label} of columns) {
-        const target=sheet[XLSX.utils.encode_cell({r:row.__rowNum__,c})]?.l?.Target;
-        if (!/^https?:\/\//i.test(target || '')) continue;
-        if (/(link|url)$/.test(key(label))) row[label]=target;
-        else if (headers.has(key(label)) && !columns.some(col=>/^(sm|profile|platform|socialmedia|instagram)link$/.test(key(col.label)))) row['SM Link']=target;
+    if (!labels.length) continue;
+    const names=labels.filter(x=>nameHeaders.has(x.k));
+    if ((names.length || labels.some(x=>linkHeaders.has(x.k))) &&
+        (!groups.length || labels.some(x=>['platform','deliverables','smlink'].includes(x.k)))) {
+      const starts=[range.s.c,...names.slice(1).map(x=>x.c)];
+      groups=starts.map((start,i)=>({
+        columns:labels.filter(x=>x.c>=start && x.c<(starts[i+1]??Infinity)),
+        section:clean(cell(r-1,start)?.v || cell(r-1,start-1)?.v) || 'Creators',
+        start
+      }));
+      continue;
+    }
+    for (const group of groups) {
+      const row=Object.create(null);
+      for (const {c,label,k} of group.columns) {
+        const entry=cell(r,c);
+        if (!entry) continue;
+        const target=/^https?:\/\//i.test(entry.l?.Target) ? entry.l.Target : '';
+        const value=entry.v;
+        if (nameHeaders.has(k)) {
+          row.Name=value;
+          if (target) row['SM Link']=target;
+        } else if (k==='platform' && /^(https?:\/\/|www\.)/i.test(clean(target||value))) {
+          row['SM Link']=target||value;
+        } else if (linkHeaders.has(k)) row['SM Link']=target||value;
+        else row[label]=target && /(link|url)$/.test(k) ? target : value;
       }
+      if (!clean(row.Name) && !clean(row['SM Link'])) {
+        const title=clean(cell(r,group.start)?.v);
+        if (title && !/^\d/.test(title)) group.section=title;
+        continue;
+      }
+      Object.defineProperties(row,{
+        __rowNum__:{value:r}, section:{value:group.section},
+        source:{value:XLSX.utils.encode_cell({r,c:group.columns.find(x=>nameHeaders.has(x.k)||linkHeaders.has(x.k)).c})}
+      });
+      rows.push(row);
     }
-    return rows;
   }
-  throw Error('No profile headers found. Include Name or SM Link in the first 25 rows.');
+  return rows;
 }
 
 function dateValue(value, date1904) {
@@ -104,26 +136,58 @@ function parseRow(row, date1904=false) {
     if (!Number.isInteger(number) || number<min || number>2147483647) throw Error('Invalid '+field);
     fields[field]=number;
   }
-  return { name, platform, link, fields };
+  if (inferred==='Instagram' && /^\/(reel|reels|p|stories|tv)\//i.test(new URL(link).pathname))
+    throw Error('Use the creator profile instead of a post or reel');
+  const audience = clean(get('Followers')).replace(/,/g,'').match(/^([\d.]+)\s*([km]?)$/i);
+  const followers = audience ? Math.round(Number(audience[1]) * ({ k:1000, m:1000000 }[audience[2].toLowerCase()] || 1)) : 0;
+  return { name, platform, link, fields, ...(followers && followers<=2147483647 ? {followers} : {}) };
 }
 
-async function importRows(client,campaign,rows,date1904) {
+function resolveProfile(people,{name,platform,link}) {
+  const linked=link ? people.filter(p=>profileKey(p.platform_link,p.platform)===profileKey(link)) : [];
+  const matches=linked.length ? linked : people.filter(p=>name && nameKey(p.name)===nameKey(name) && (!platform || platformKey(p.platform)===platform));
+  if (matches.length>1) throw Error('Multiple matches — supply a unique SM Link');
+  let person=matches[0];
+  if (person && ((platform && person.platform && platformKey(person.platform)!==platform) || (link && person.platform_link && profileKey(person.platform_link,person.platform)!==profileKey(link))))
+    throw Error('Profile conflicts with SM Link or Platform');
+  if (!person) {
+    if (!name || !platform || !link) throw Error('New profile needs Name, Platform and SM Link');
+  }
+  return person;
+}
+
+function previewRows(people,rows,date1904,assigned=new Set()) {
+  const seen=new Map();
+  return rows.map(row=>{
+    const entry={source:row.source,section:row.section,name:clean(row.Name),link:clean(row['SM Link'])};
+    try {
+      const parsed=parseRow(row,date1904);
+      Object.assign(entry,parsed);
+      const person=resolveProfile(people,parsed);
+      const identity=person?.id || profileKey(parsed.link);
+      if (seen.has(identity)) return {...entry,status:'duplicate',message:'Duplicate of '+seen.get(identity)};
+      seen.set(identity,row.source);
+      return {...entry,status:person ? (assigned.has(person.id)?'update':'match') : 'new',
+        profileId:person?.id || null, savedName:person?.name, savedLink:person?.platform_link};
+    } catch(error) { return {...entry,status:'review',message:error.message}; }
+  });
+}
+
+async function importRows(client,campaign,rows,date1904,approved=new Map()) {
   const people=(await client.query('SELECT id,name,platform,platform_link FROM influencers')).rows;
   const result={added:0,updated:0,skipped:0,errors:[]};
   const seen=new Set();
   for (const row of rows) {
     await client.query('SAVEPOINT import_row');
     try {
-      const {name,platform,link,fields}=parseRow(row,date1904);
-      const linked=link ? people.filter(p=>profileKey(p.platform_link,p.platform)===profileKey(link)) : [];
-      const matches=linked.length ? linked : people.filter(p=>name && nameKey(p.name)===nameKey(name) && (!platform || platformKey(p.platform)===platform));
-      if (matches.length>1) throw Error('Multiple matches — supply a unique SM Link');
-      let person=matches[0];
-      if (person && ((platform && person.platform && platformKey(person.platform)!==platform) || (link && person.platform_link && profileKey(person.platform_link,person.platform)!==profileKey(link))))
-        throw Error('Profile conflicts with SM Link or Platform');
+      const parsed=parseRow(row,date1904);
+      const {name,platform,link,fields,followers}=parsed;
+      let person=resolveProfile(people,parsed);
+      if (approved.has(row.source) && approved.get(row.source)!==(person?.id || null))
+        throw Error('Match changed. Preview again.');
       if (!person) {
-        if (!name || !platform || !link) throw Error('New profile needs Name, Platform and SM Link');
-        person=(await client.query('INSERT INTO influencers (name,platform,platform_link) VALUES ($1,$2,$3) RETURNING id,name,platform,platform_link',[name,platform,link])).rows[0];
+        if (approved.get(row.source)!==null) throw Error('Profile creation was not selected');
+        person=(await client.query('INSERT INTO influencers (name,platform,platform_link,followers) VALUES ($1,$2,$3,$4) RETURNING id,name,platform,platform_link',[name,platform,link,followers||0])).rows[0];
       }
       if (seen.has(person.id)) throw Error('Duplicate in spreadsheet');
       if ((!person.platform_link && link) || (!person.platform && platform)) {
@@ -150,4 +214,4 @@ async function importRows(client,campaign,rows,date1904) {
   }
   return result;
 }
-module.exports={parseRow,importRows,readRows};
+module.exports={parseRow,importRows,readRows,previewRows};
