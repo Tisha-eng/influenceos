@@ -7,6 +7,7 @@ import { Card, Badge, Btn, Input, Select, Modal, statusColor, fmtINR, fmtNum } f
 import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText } from 'lucide-react';
 import CampaignImport from '../components/CampaignImport';
 import toast from 'react-hot-toast';
+import { profileUrl } from '../lib/profileUrl.mjs';
 
 const CI_STATUSES = ['outreach', 'script_pending', 'script_approved', 'content_live', 'paid'];
 const CI_STATUS_LABELS = { outreach: 'Outreach', script_pending: 'Script Pending', script_approved: 'Script Approved', content_live: 'Live', paid: 'Paid' };
@@ -242,7 +243,7 @@ export default function CampaignDetailPage() {
               <tr key={JSON.stringify([ci.id, ci.genre, ci.utm_link, ci.live_date, ci.comments])} style={{ borderBottom: '1px solid #f3f3f1' }}>
                 <td style={{ padding: '10px 14px', fontWeight: 500 }}>{ci.name}</td>
                 <td style={{ padding: '10px 14px' }}>
-                  {ci.platform_link ? <a href={ci.platform_link} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#4f46e5' }}>Profile</a> : <span style={{ color: '#ccc' }}>—</span>}
+                  {profileUrl(ci.platform_link, ci.platform) ? <a href={profileUrl(ci.platform_link, ci.platform)} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#4f46e5' }}>Profile</a> : <span style={{ color: '#ccc' }}>—</span>}
                 </td>
                 <td style={{ padding: '10px 14px', color: '#666', fontSize: 12 }}>{ci.platform || '—'}</td>
                 <td style={{ padding: '10px 14px', color: '#666', fontSize: 12 }}>{ci.content_type || '—'} ×{ci.deliverable_count}</td>
