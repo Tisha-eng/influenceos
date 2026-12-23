@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { dashboard } from '../lib/api';
+import { dashboardGreeting } from '../lib/dashboardGreeting.mjs';
 import { Card, StatCard, Badge, statusColor, fmtINR, fmtNum } from '../components/ui';
 import { Users, Rocket, AlertCircle, TrendingUp } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -8,6 +10,16 @@ import { formatDistanceToNow } from 'date-fns';
 export default function DashboardPage() {
   const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: dashboard.get });
   const navigate = useNavigate();
+  const [greeting, setGreeting] = useState(dashboardGreeting);
+  useEffect(() => {
+    const updateGreeting = () => setGreeting(dashboardGreeting());
+    const timer = window.setInterval(updateGreeting, 30_000);
+    document.addEventListener('visibilitychange', updateGreeting);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', updateGreeting);
+    };
+  }, []);
 
   if (isLoading) return <div style={{ color: '#888', padding: 40 }}>Loading dashboard…</div>;
   if (!data) return null;
@@ -21,7 +33,7 @@ export default function DashboardPage() {
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 600, marginBottom: 6, color: '#1a1a1a' }}>Dashboard</h1>
-      <div style={{ fontSize: 13, color: '#888', marginBottom: 24 }}>Good morning — here's what's happening.</div>
+      <div style={{ fontSize: 13, color: '#888', marginBottom: 24 }}>{greeting} — here's what's happening.</div>
 
       {/* Stat row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 24 }}>
