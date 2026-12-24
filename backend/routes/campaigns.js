@@ -3,6 +3,7 @@ const db = require('../db');
 const auth = require('../middleware/auth');
 const multer = require('multer');
 const { CAMPAIGN_STATUSES, normalizeAssignmentStatus, assignmentStatusSql } = require('../campaignStatus');
+const { parseManualAssignment, addManualAssignment } = require('../manualAssignment');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 router.use(auth);
@@ -230,23 +231,25 @@ router.put('/:id', async (req, res) => {
 });
 
 // POST /api/campaigns/:id/influencers — add influencer to campaign
-router.post('/:id/influencers', async (req, res) => {
+router.post('/:id/influencers', async (req, res, next) => {
+  let input;
+  try { input = parseManualAssignment(req.body); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  let client;
   try {
-    const { influencer_id, agreed_rate, content_type, deliverable_count, genre, notes } = req.body;
-    const result = await db.query(
-      `INSERT INTO campaign_influencers (campaign_id, influencer_id, agreed_rate, content_type, deliverable_count, genre, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (campaign_id, influencer_id) DO UPDATE
-       SET agreed_rate=$3, content_type=$4, deliverable_count=$5, genre=$6, notes=$7 RETURNING *`,
-      [req.params.id, influencer_id, agreed_rate||0, content_type, deliverable_count||1, genre, notes]
-    );
-    // create payment record
-    await db.query(
-      `INSERT INTO payments (campaign_influencer_id, influencer_id, campaign_id, amount, status)
-       VALUES ($1,$2,$3,$4,'pending') ON CONFLICT DO NOTHING`,
-      [result.rows[0].id, influencer_id, req.params.id, agreed_rate||0]
-    );
-    res.status(201).json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+    client = await db.getClient();
+    await client.query('BEGIN');
+    const result = await addManualAssignment(client, req.params.id, req.user.id, input);
+    if (result.error) {
+      await client.query('ROLLBACK');
+      return res.status(result.status).json({ error: result.error });
+    }
+    await client.query('COMMIT');
+    res.status(result.status).json({ ...result.assignment, already_assigned:result.already_assigned, payment_created:result.payment_created });
+  } catch (error) {
+    if (client) await client.query('ROLLBACK');
+    next(error);
+  } finally { client?.release(); }
 });
 
 // Old clients must refresh before any import can write.
