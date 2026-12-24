@@ -31,7 +31,7 @@ router.get('/', async (req, res) => {
       `SELECT c.id, c.name, c.status, c.end_date, c.budget_total, c.budget_spent,
         cl.name as client_name,
         COUNT(ci.id) as influencer_count,
-        COUNT(ci.id) FILTER (WHERE ci.status='published') as published_count
+        COUNT(ci.id) FILTER (WHERE ci.status IN ('published','content_live','paid')) as published_count
        FROM campaigns c
        LEFT JOIN clients cl ON cl.id = c.client_id
        LEFT JOIN campaign_influencers ci ON ci.campaign_id = c.id

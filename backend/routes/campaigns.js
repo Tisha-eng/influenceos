@@ -2,6 +2,7 @@ const router = require('express').Router();
 const db = require('../db');
 const auth = require('../middleware/auth');
 const multer = require('multer');
+const CAMPAIGN_STATUSES = new Set(['planning', 'active', 'completed', 'paused', 'cancelled', 'archived']);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 router.use(auth);
@@ -109,6 +110,7 @@ router.get('/', async (req, res) => {
     const params = [];
     let p = 1;
     if (status) { conditions.push(`c.status = $${p}`); params.push(status); p++; }
+    else { conditions.push("c.status IS DISTINCT FROM 'archived'"); }
     if (client_id) { conditions.push(`c.client_id = $${p}`); params.push(client_id); p++; }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
@@ -171,6 +173,39 @@ router.post('/', async (req, res) => {
     );
     res.status(201).json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// PATCH /api/campaigns/:id/status — only modify lifecycle; preserve financial and briefing fields.
+router.patch('/:id/status', async (req, res, next) => {
+  const { status, expectedStatus } = req.body || {};
+  if (!CAMPAIGN_STATUSES.has(status) || !CAMPAIGN_STATUSES.has(expectedStatus))
+    return res.status(400).json({ error: 'Choose a valid campaign status.' });
+  let client;
+  try {
+    client = await db.getClient();
+    await client.query('BEGIN');
+    const locked = await client.query('SELECT id, status FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
+    if (!locked.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Campaign not found.' });
+    }
+    if (locked.rows[0].status !== expectedStatus) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Campaign status changed. Refresh and try again.' });
+    }
+    if (status !== expectedStatus) {
+      await client.query('UPDATE campaigns SET status=$1 WHERE id=$2', [status, req.params.id]);
+      await client.query(
+        "INSERT INTO activity_log (user_id, entity_type, entity_id, action, changes) VALUES ($1,'campaign',$2,'status_changed',$3)",
+        [req.user.id, req.params.id, JSON.stringify({ from: expectedStatus, to: status })]
+      );
+    }
+    await client.query('COMMIT');
+    return res.json({ id: req.params.id, status });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK');
+    next(err);
+  } finally { client?.release(); }
 });
 
 // PUT /api/campaigns/:id
@@ -351,11 +386,48 @@ router.delete('/:id/payment-terms/:termId', async (req, res) => {
 });
 
 // DELETE /api/campaigns/:id
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', async (req, res, next) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Only an admin can permanently delete a campaign.' });
+  let client;
   try {
-    await db.query('DELETE FROM campaigns WHERE id=$1', [req.params.id]);
+    // If brief storage cannot be checked, fail closed rather than cascading data.
+    await ensureBriefs();
+    client = await db.getClient();
+    await client.query('BEGIN');
+    const result = await client.query('SELECT id, name, status, budget_total, budget_spent, brief, brief_file IS NOT NULL AS has_file, brief_filename, notes, actual_reach, actual_eng_rate FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const camp = result.rows[0];
+    if (!camp) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Campaign not found.' });
+    }
+    if (req.body?.confirmName !== camp.name) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Confirm the exact campaign name before deleting.' });
+    }
+    const dependencies = await client.query(`SELECT
+      EXISTS (SELECT 1 FROM campaign_influencers WHERE campaign_id=$1) AS assignments,
+      EXISTS (SELECT 1 FROM payments WHERE campaign_id=$1) AS payments,
+      EXISTS (SELECT 1 FROM campaign_payment_terms WHERE campaign_id=$1) AS terms,
+      EXISTS (SELECT 1 FROM campaign_briefs WHERE campaign_id=$1) AS files,
+      EXISTS (SELECT 1 FROM campaign_brief_texts WHERE campaign_id=$1) AS texts`, [req.params.id]);
+    const protectedData = Object.values(dependencies.rows[0]).some(Boolean) ||
+      camp.has_file || camp.brief_filename || camp.brief?.trim() || camp.notes?.trim() ||
+      Number(camp.budget_total) !== 0 || Number(camp.budget_spent) !== 0 ||
+      camp.actual_reach != null || camp.actual_eng_rate != null ||
+      !['planning', 'cancelled', 'archived'].includes(camp.status);
+    if (protectedData) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This campaign has data or is active/completed. Archive it instead to preserve its records.' });
+    }
+    await client.query("INSERT INTO activity_log (user_id, entity_type, entity_id, action, changes) VALUES ($1,'campaign',$2,'deleted',$3)",
+      [req.user.id, req.params.id, JSON.stringify({ name: camp.name, status: camp.status })]);
+    await client.query('DELETE FROM campaigns WHERE id=$1', [req.params.id]);
+    await client.query('COMMIT');
     res.json({ success: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) {
+    if (client) await client.query('ROLLBACK');
+    next(err);
+  } finally { client?.release(); }
 });
 
 module.exports = router;

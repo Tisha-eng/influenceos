@@ -63,13 +63,13 @@ export function CampaignsPage() {
       <PageHeader title="Campaigns" subtitle={`${campaigns.length} campaigns`}
         action={<Btn variant="primary" onClick={() => setShowForm(true)}><Plus size={14} /> New Campaign</Btn>} />
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
-        {['', 'planning', 'active', 'completed', 'paused'].map(s => (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+        {['', 'planning', 'active', 'completed', 'paused', 'cancelled', 'archived'].map(s => (
           <button key={s} onClick={() => setFilter(s)}
             style={{ fontSize: 12, padding: '5px 12px', borderRadius: 20, border: '1px solid', cursor: 'pointer', fontFamily: 'inherit',
               borderColor: filter === s ? '#4f46e5' : '#e8e8e6', background: filter === s ? '#eef2ff' : '#fff',
               color: filter === s ? '#4f46e5' : '#666', fontWeight: filter === s ? 500 : 400 }}>
-            {s ? s.charAt(0).toUpperCase() + s.slice(1) : 'All'}
+            {s ? s.charAt(0).toUpperCase() + s.slice(1) : 'All (not archived)'}
           </button>
         ))}
       </div>
