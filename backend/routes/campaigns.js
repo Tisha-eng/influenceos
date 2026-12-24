@@ -386,10 +386,11 @@ router.delete('/:id/payment-terms/:termId', async (req, res) => {
 });
 
 // Campaign deletion: preview and transaction use the same live-data checks.
-const ADMIN_DELETE_ERROR = 'Permanent deletion requires an administrator account. Your current account does not have admin access.';
-async function deletionRole(query, userId, lock = false) {
-  const result = await query(`SELECT role FROM users WHERE id=$1${lock ? ' FOR SHARE' : ''}`, [userId]);
-  return result.rows[0]?.role;
+const ACCOUNT_DELETE_ERROR = 'Permanent deletion requires a signed-in InfluenceOS team account that still exists. Sign in again or contact your team administrator.';
+async function deletionAccountExists(query, userId, lock = false) {
+  if (!userId) return false;
+  const result = await query(`SELECT id FROM users WHERE id=$1${lock ? ' FOR SHARE' : ''}`, [userId]);
+  return Boolean(result.rows[0]?.id);
 }
 async function deletionImpact(query, id, lock = false) {
   const lockRows = lock ? ' FOR UPDATE' : '';
@@ -428,10 +429,10 @@ async function deletionImpact(query, id, lock = false) {
   if (Number(campaign.budget_spent) !== 0) blockers.push('Recorded campaign spend must be preserved.');
   return { campaign, impact, blockers, placeholderIds };
 }
-// GET /api/campaigns/:id/deletion-preview — authoritative current role and deletion impact
+// GET /api/campaigns/:id/deletion-preview — authoritative current team account and deletion impact
 router.get('/:id/deletion-preview', async (req, res, next) => {
   try {
-    if (await deletionRole(db.query, req.user.id) !== 'admin') return res.status(403).json({ error: ADMIN_DELETE_ERROR });
+    if (!await deletionAccountExists(db.query, req.user.id)) return res.status(403).json({ error: ACCOUNT_DELETE_ERROR });
     await ensureBriefs();
     const preview = await deletionImpact(db.query, req.params.id);
     if (!preview) return res.status(404).json({ error: 'Campaign not found.' });
@@ -439,18 +440,18 @@ router.get('/:id/deletion-preview', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// DELETE /api/campaigns/:id — explicit typed confirmation, current admin role, and impact recheck.
+// DELETE /api/campaigns/:id — explicit typed confirmation, existing authenticated team account, and impact recheck.
 router.delete('/:id', async (req, res, next) => {
   let client;
   try {
-    // Role is based on the current database account rather than a possibly stale JWT claim.
-    if (await deletionRole(db.query, req.user.id) !== 'admin') return res.status(403).json({ error: ADMIN_DELETE_ERROR });
+    // All authenticated team members may delete; recheck account existence before and within the transaction.
+    if (!await deletionAccountExists(db.query, req.user.id)) return res.status(403).json({ error: ACCOUNT_DELETE_ERROR });
     await ensureBriefs();
     client = await db.getClient();
     await client.query('BEGIN');
     const query = client.query.bind(client);
     const fail = async (code, error) => { await query('ROLLBACK'); return res.status(code).json({ error }); };
-    if (await deletionRole(query, req.user.id, true) !== 'admin') return await fail(403, ADMIN_DELETE_ERROR);
+    if (!await deletionAccountExists(query, req.user.id, true)) return await fail(403, ACCOUNT_DELETE_ERROR);
     const result = await deletionImpact(query, req.params.id, true);
     if (!result) return await fail(404, 'Campaign not found.');
     const { campaign, impact, blockers, placeholderIds } = result;
