@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const db = require('../db');
 const auth = require('../middleware/auth');
+const { sendInvoice } = require('../invoiceDownload');
 const multer = require('multer');
 const { CAMPAIGN_STATUSES, normalizeAssignmentStatus, assignmentStatusSql } = require('../campaignStatus');
 const { parseManualAssignment, addManualAssignment } = require('../manualAssignment');
@@ -387,10 +388,8 @@ router.get('/:id/payment-terms/:termId/invoice', async (req, res) => {
     );
     if (!result.rows.length || !result.rows[0].invoice_pdf) return res.status(404).json({ error: 'No invoice found' });
     const { invoice_pdf, invoice_filename } = result.rows[0];
-    res.set('Content-Type', 'application/pdf');
-    res.set('Content-Disposition', `inline; filename="${invoice_filename || 'invoice.pdf'}"`);
-    res.send(invoice_pdf);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+    sendInvoice(res, invoice_pdf, invoice_filename);
+  } catch (err) { res.status(500).json({ error: 'Unable to download invoice. Please try again.' }); }
 });
 
 // DELETE /api/campaigns/:id/payment-terms/:termId
