@@ -385,44 +385,87 @@ router.delete('/:id/payment-terms/:termId', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// DELETE /api/campaigns/:id
+// Campaign deletion: preview and transaction use the same live-data checks.
+const ADMIN_DELETE_ERROR = 'Permanent deletion requires an administrator account. Your current account does not have admin access.';
+async function deletionRole(query, userId, lock = false) {
+  const result = await query(`SELECT role FROM users WHERE id=$1${lock ? ' FOR SHARE' : ''}`, [userId]);
+  return result.rows[0]?.role;
+}
+async function deletionImpact(query, id, lock = false) {
+  const lockRows = lock ? ' FOR UPDATE' : '';
+  const { rows: campaignRows } = await query(`SELECT id, name, status, budget_spent,
+    brief_file IS NOT NULL AS has_file, brief_filename, brief FROM campaigns WHERE id=$1${lockRows}`, [id]);
+  const campaign = campaignRows[0];
+  if (!campaign) return null;
+  const { rows: assignments } = await query(`SELECT id, agreed_rate, status FROM campaign_influencers WHERE campaign_id=$1${lockRows}`, [id]);
+  // A payment can reference the campaign directly or cascade via an assignment.
+  // Only an untouched, zero-value pending placeholder linked to this campaign's own assignment is removable.
+  const { rows: paymentRows } = await query(`SELECT p.id,
+    (p.campaign_id IS NOT DISTINCT FROM $1 AND p.amount=0 AND p.status='pending'
+     AND p.created_at IS NOT NULL AND p.updated_at=p.created_at
+     AND p.due_date IS NULL AND p.paid_date IS NULL AND COALESCE(BTRIM(p.payment_method),'')=''
+     AND COALESCE(BTRIM(p.invoice_number),'')='' AND COALESCE(BTRIM(p.notes),'')=''
+     AND p.invoice_pdf IS NULL AND COALESCE(BTRIM(p.invoice_filename),'')=''
+     AND EXISTS(SELECT 1 FROM campaign_influencers ci WHERE ci.id=p.campaign_influencer_id AND ci.campaign_id=$1 AND ci.influencer_id=p.influencer_id)) IS TRUE AS placeholder
+    FROM payments p WHERE p.campaign_id=$1 OR EXISTS(SELECT 1 FROM campaign_influencers ci WHERE ci.id=p.campaign_influencer_id AND ci.campaign_id=$1)${lock ? ' FOR UPDATE OF p' : ''}`, [id]);
+  const { rows: terms } = await query(`SELECT id FROM campaign_payment_terms WHERE campaign_id=$1${lockRows}`, [id]);
+  const { rows: files } = await query(`SELECT id FROM campaign_briefs WHERE campaign_id=$1${lockRows}`, [id]);
+  const { rows: texts } = await query(`SELECT id FROM campaign_brief_texts WHERE campaign_id=$1${lockRows}`, [id]);
+  const placeholderIds = paymentRows.filter(row => row.placeholder).map(row => row.id);
+  const placeholders = placeholderIds.length;
+  const financialPayments = paymentRows.length - placeholders;
+  const paidAssignments = assignments.filter(row => Number(row.agreed_rate) !== 0 || row.status === 'paid').length;
+  const impact = {
+    assignments: assignments.length,
+    files: files.length + Number(Boolean(campaign.has_file || campaign.brief_filename)),
+    texts: texts.length + Number(Boolean(campaign.brief?.trim())),
+    placeholders,
+  };
+  const blockers = [];
+  if (financialPayments) blockers.push(`${financialPayments} payment record(s) contain financial details or history.`);
+  if (terms.length) blockers.push(`${terms.length} payment term(s) must be preserved.`);
+  if (paidAssignments) blockers.push(`${paidAssignments} assignment(s) have a recorded fee or paid status.`);
+  if (Number(campaign.budget_spent) !== 0) blockers.push('Recorded campaign spend must be preserved.');
+  return { campaign, impact, blockers, placeholderIds };
+}
+// GET /api/campaigns/:id/deletion-preview — authoritative current role and deletion impact
+router.get('/:id/deletion-preview', async (req, res, next) => {
+  try {
+    if (await deletionRole(db.query, req.user.id) !== 'admin') return res.status(403).json({ error: ADMIN_DELETE_ERROR });
+    await ensureBriefs();
+    const preview = await deletionImpact(db.query, req.params.id);
+    if (!preview) return res.status(404).json({ error: 'Campaign not found.' });
+    res.json({ name: preview.campaign.name, impact: preview.impact, blockers: preview.blockers, canDelete: !preview.blockers.length });
+  } catch (err) { next(err); }
+});
+
+// DELETE /api/campaigns/:id — explicit typed confirmation, current admin role, and impact recheck.
 router.delete('/:id', async (req, res, next) => {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Only an admin can permanently delete a campaign.' });
   let client;
   try {
-    // If brief storage cannot be checked, fail closed rather than cascading data.
+    // Role is based on the current database account rather than a possibly stale JWT claim.
+    if (await deletionRole(db.query, req.user.id) !== 'admin') return res.status(403).json({ error: ADMIN_DELETE_ERROR });
     await ensureBriefs();
     client = await db.getClient();
     await client.query('BEGIN');
-    const result = await client.query('SELECT id, name, status, budget_total, budget_spent, brief, brief_file IS NOT NULL AS has_file, brief_filename, notes, actual_reach, actual_eng_rate FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
-    const camp = result.rows[0];
-    if (!camp) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Campaign not found.' });
-    }
-    if (req.body?.confirmName !== camp.name) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Confirm the exact campaign name before deleting.' });
-    }
-    const dependencies = await client.query(`SELECT
-      EXISTS (SELECT 1 FROM campaign_influencers WHERE campaign_id=$1) AS assignments,
-      EXISTS (SELECT 1 FROM payments WHERE campaign_id=$1) AS payments,
-      EXISTS (SELECT 1 FROM campaign_payment_terms WHERE campaign_id=$1) AS terms,
-      EXISTS (SELECT 1 FROM campaign_briefs WHERE campaign_id=$1) AS files,
-      EXISTS (SELECT 1 FROM campaign_brief_texts WHERE campaign_id=$1) AS texts`, [req.params.id]);
-    const protectedData = Object.values(dependencies.rows[0]).some(Boolean) ||
-      camp.has_file || camp.brief_filename || camp.brief?.trim() || camp.notes?.trim() ||
-      Number(camp.budget_total) !== 0 || Number(camp.budget_spent) !== 0 ||
-      camp.actual_reach != null || camp.actual_eng_rate != null ||
-      !['planning', 'cancelled', 'archived'].includes(camp.status);
-    if (protectedData) {
-      await client.query('ROLLBACK');
-      return res.status(409).json({ error: 'This campaign has data or is active/completed. Archive it instead to preserve its records.' });
-    }
-    await client.query("INSERT INTO activity_log (user_id, entity_type, entity_id, action, changes) VALUES ($1,'campaign',$2,'deleted',$3)",
-      [req.user.id, req.params.id, JSON.stringify({ name: camp.name, status: camp.status })]);
-    await client.query('DELETE FROM campaigns WHERE id=$1', [req.params.id]);
-    await client.query('COMMIT');
+    const query = client.query.bind(client);
+    const fail = async (code, error) => { await query('ROLLBACK'); return res.status(code).json({ error }); };
+    if (await deletionRole(query, req.user.id, true) !== 'admin') return await fail(403, ADMIN_DELETE_ERROR);
+    const result = await deletionImpact(query, req.params.id, true);
+    if (!result) return await fail(404, 'Campaign not found.');
+    const { campaign, impact, blockers, placeholderIds } = result;
+    if (req.body?.confirmName !== campaign.name) return await fail(400, 'Confirm the exact campaign name before deleting.');
+    if (blockers.length) return await fail(409, 'Cannot delete without losing financial history. ' + blockers.join(' '));
+    const expected = req.body?.expectedImpact;
+    if (!expected || Object.keys(impact).some(key => expected[key] !== impact[key]))
+      return await fail(409, 'Campaign records changed or deletion preview is missing. Reopen Delete to review the latest impact.');
+    // Assignment/file/text cascades remove only campaign-specific content; master creators remain.
+    // The payment check above and row locks ensure no actual payment can be removed via cascade.
+    await query("INSERT INTO activity_log (user_id, entity_type, entity_id, action, changes) VALUES ($1,'campaign',$2,'deleted',$3)",
+      [req.user.id, campaign.id, JSON.stringify({ name: campaign.name, status: campaign.status, impact })]);
+    if (placeholderIds.length) await query('DELETE FROM payments WHERE id=ANY($1::uuid[]) AND campaign_id=$2', [placeholderIds, campaign.id]);
+    await query('DELETE FROM campaigns WHERE id=$1', [campaign.id]);
+    await query('COMMIT');
     res.json({ success: true });
   } catch (err) {
     if (client) await client.query('ROLLBACK');
