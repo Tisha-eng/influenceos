@@ -1,7 +1,7 @@
 // CampaignsPage.jsx
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { campaigns as campApi, clients as clientApi } from '../lib/api';
 import { PageHeader, Card, Badge, Btn, Input, Select, Modal, statusColor, fmtINR } from '../components/ui';
 import { Plus, Megaphone } from 'lucide-react';
@@ -15,7 +15,11 @@ export function CampaignsPage() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY);
   const [briefFiles, setBriefFiles] = useState([]);
-  const [filter, setFilter] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filters = ['', 'planning', 'active', 'completed', 'paused', 'cancelled', 'archived'];
+  const requestedStatus = searchParams.get('status') || '';
+  const filter = filters.includes(requestedStatus) ? requestedStatus : '';
+  const setFilter = status => setSearchParams(status ? { status } : {});
 
   const { data: campaigns = [], isLoading } = useQuery({ queryKey: ['campaigns', filter], queryFn: () => campApi.list(filter ? { status: filter } : {}) });
   const { data: clients = [] } = useQuery({ queryKey: ['clients'], queryFn: clientApi.list });
@@ -33,7 +37,8 @@ export function CampaignsPage() {
       return {};
     },
     onSuccess: ({ retryId }) => {
-      qc.invalidateQueries(['campaigns']);
+      qc.invalidateQueries({ queryKey: ['campaigns'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
       setShowForm(false);
       setForm(EMPTY);
       setBriefFiles([]);
@@ -64,8 +69,8 @@ export function CampaignsPage() {
         action={<Btn variant="primary" onClick={() => setShowForm(true)}><Plus size={14} /> New Campaign</Btn>} />
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
-        {['', 'planning', 'active', 'completed', 'paused', 'cancelled', 'archived'].map(s => (
-          <button key={s} onClick={() => setFilter(s)}
+        {filters.map(s => (
+          <button key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}
             style={{ fontSize: 12, padding: '5px 12px', borderRadius: 20, border: '1px solid', cursor: 'pointer', fontFamily: 'inherit',
               borderColor: filter === s ? '#4f46e5' : '#e8e8e6', background: filter === s ? '#eef2ff' : '#fff',
               color: filter === s ? '#4f46e5' : '#666', fontWeight: filter === s ? 500 : 400 }}>
@@ -78,7 +83,7 @@ export function CampaignsPage() {
         {isLoading && <div style={{ color: '#aaa' }}>Loading…</div>}
         {!isLoading && !campaigns.length && (
           <div style={{ color: '#aaa', padding: 32, textAlign: 'center', background: '#fff', borderRadius: 10, border: '1px solid #e8e8e6', gridColumn: '1/-1' }}>
-            No campaigns yet. Create your first one.
+            {filter ? 'No campaigns with this status.' : 'No campaigns yet. Create your first one.'}
           </div>
         )}
         {campaigns.map(c => (
@@ -90,7 +95,7 @@ export function CampaignsPage() {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name}</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Badge label={c.status} color={statusColor(c.status)} />
+                  <Badge label={c.status || 'Unknown status'} color={statusColor(c.status)} />
                   <span style={{ fontSize: 11, color: '#aaa' }}>{c.platform}</span>
                 </div>
               </div>

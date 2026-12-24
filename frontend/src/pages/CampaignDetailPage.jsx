@@ -82,13 +82,13 @@ export default function CampaignDetailPage() {
 
   const addInfMut = useMutation({
     mutationFn: (data) => campApi.addInfluencer(id, data),
-    onSuccess: () => { qc.invalidateQueries(['campaign', id]); setShowAddInf(false); toast.success('Influencer added to campaign'); },
+    onSuccess: () => { refreshCampaigns(); setShowAddInf(false); toast.success('Influencer added to campaign'); },
     onError: e => toast.error(e),
   });
 
   const updateCIMut = useMutation({
     mutationFn: ({ ciId, data }) => campApi.updateInfluencer(id, ciId, data),
-    onSuccess: () => { qc.invalidateQueries(['campaign', id]); toast.success('Updated'); },
+    onSuccess: () => { refreshCampaigns(); toast.success('Updated'); },
     onError: e => toast.error(e),
   });
 
@@ -122,7 +122,7 @@ export default function CampaignDetailPage() {
     onError: e => toast.error(e),
   });
   function completeImport(result) {
-    qc.invalidateQueries({ queryKey: ['campaign', id] });
+    refreshCampaigns();
     qc.invalidateQueries({ queryKey: ['influencers'] });
     setImportReport(result);
     if (result.skipped) toast('Review skipped rows below');
@@ -145,7 +145,7 @@ export default function CampaignDetailPage() {
       <Trash2 size={16} />
     </button>
   );
-  const updateCI = (ci, patch) => updateCIMut.mutate({ ciId: ci.id, data: { status: ci.assignment_status, genre: ci.genre, utm_link: ci.utm_link, live_url: ci.live_url, live_date: ci.live_date, comments: ci.comments, notes: ci.notes, ...patch } });
+  const updateCI = (ci, patch) => updateCIMut.mutate({ ciId: ci.id, data: patch });
 
   return (
     <div>
@@ -159,8 +159,9 @@ export default function CampaignDetailPage() {
             <h1>{camp.name}</h1>
             <label className={`campaign-status ui-badge-${statusColor(camp.status)}`}>
               <span className="campaign-status-dot" aria-hidden="true" />
-              <select aria-label="Campaign status" value={camp.status} disabled={lifecycleBusy}
+              <select aria-label="Campaign status" value={camp.status ?? ''} disabled={lifecycleBusy}
                 onChange={e => statusMut.mutate({ status: e.target.value, expectedStatus: camp.status })}>
+                {!statuses.includes(camp.status) && <option value={camp.status ?? ''} disabled>{camp.status || 'Unknown status'}</option>}
                 {statuses.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
               </select>
               <ChevronDown size={13} aria-hidden="true" />
@@ -322,8 +323,9 @@ export default function CampaignDetailPage() {
                     placeholder="Awareness…" style={{ fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #d1d5db', fontFamily: 'inherit', width: 100 }} />
                 </td>
                 <td style={{ padding: '10px 14px' }}>
-                  <select value={ci.assignment_status} onChange={e => updateCI(ci, { status: e.target.value })}
+                  <select aria-label={`Assignment status for ${ci.name}`} value={ci.assignment_status ?? ''} onChange={e => updateCI(ci, { status: e.target.value })}
                     style={{ fontSize: 12, padding: '3px 6px', borderRadius: 6, border: '1px solid #d1d5db', fontFamily: 'inherit', background: '#fff' }}>
+                    {!CI_STATUSES.includes(ci.assignment_status) && <option value={ci.assignment_status ?? ''} disabled>{ci.assignment_status || 'Unknown status'}</option>}
                     {CI_STATUSES.map(s => <option key={s} value={s}>{CI_STATUS_LABELS[s]}</option>)}
                   </select>
                 </td>

@@ -122,3 +122,25 @@ test('empty confirmed campaign deletes under lock and logs it',async()=>{
   assert.ok(calls.some(c=>c.sql.includes("'deleted'")));
   assert.ok(calls.some(c=>c.sql==='COMMIT'));
 });
+
+test('an explicit valid new campaign status can repair an unknown or null legacy state', async()=>{
+  for (const status of ['legacy_unknown',null]) {
+    const calls=setup({...empty,status});
+    assert.equal((await invoke('patch /:id/status',{status:'planning',expectedStatus:status})).code,200);
+    assert.ok(calls.some(call=>call.sql==='UPDATE campaigns SET status=$1 WHERE id=$2'));
+  }
+  setup(); assert.equal((await invoke('patch /:id/status',{status:'planning'})).code,400);
+  setup(); assert.equal((await invoke('post /',{status:'invalid'})).code,400);
+  setup(); assert.equal((await invoke('put /:id',{status:'invalid'})).code,400);
+});
+
+test('assignment status edit affects only supplied fields and legacy aliases normalize', async()=>{
+  const calls=[];
+  db.query=async(sql,params)=>{calls.push({sql,params});return {rows:[{id:'assignment',status:params[0]}]};};
+  assert.equal((await invoke('put /:id/influencers/:ciId',{status:'published'})).body.status,'content_live');
+  assert.equal(calls[0].sql,'UPDATE campaign_influencers SET status=$1 WHERE id=$2 AND campaign_id=$3 RETURNING *');
+  assert.equal((await invoke('put /:id/influencers/:ciId',{comments:'note'})).code,200);
+  assert.equal(calls[1].sql,'UPDATE campaign_influencers SET comments=$1 WHERE id=$2 AND campaign_id=$3 RETURNING *');
+  assert.equal((await invoke('put /:id/influencers/:ciId',{status:'invalid'})).code,400);
+  assert.equal(calls.length,2);
+});

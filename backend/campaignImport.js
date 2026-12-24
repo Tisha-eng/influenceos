@@ -2,7 +2,7 @@ const XLSX = require('xlsx');
 const clean = v => String(v ?? '').trim();
 const key = v => clean(v).toLowerCase().replace(/[\s_.-]+/g, '');
 const platforms = new Map(Object.entries({ yt:'YT', youtube:'YT', instagram:'Instagram', ig:'Instagram', linkedin:'LinkedIn' }));
-const statuses = ['outreach','script_pending','script_approved','content_live','paid'];
+const { normalizeAssignmentStatus } = require('./campaignStatus');
 const nameKey = v => clean(v).normalize('NFKC').replace(/\s+/g,' ').toLowerCase();
 const platformKey = v => platforms.get(key(v)) || clean(v);
 function profileUrl(value, platform) {
@@ -120,7 +120,7 @@ function parseRow(row, date1904=false) {
   if (date!==undefined) fields.live_date=dateValue(date,date1904);
   const status = get('Status','Assignment Status');
   if (status) {
-    fields.status=key(status)==='live' ? 'content_live' : statuses.find(s=>key(s)===key(status));
+    fields.status=normalizeAssignmentStatus(status);
     if (!fields.status) throw Error('Unknown Status');
   }
   let type=clean(get('Deliverables','Deliverable'));

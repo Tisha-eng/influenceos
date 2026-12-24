@@ -2,7 +2,7 @@ const router = require('express').Router();
 const db = require('../db');
 const auth = require('../middleware/auth');
 const multer = require('multer');
-const CAMPAIGN_STATUSES = new Set(['planning', 'active', 'completed', 'paused', 'cancelled', 'archived']);
+const { CAMPAIGN_STATUSES, normalizeAssignmentStatus, assignmentStatusSql } = require('../campaignStatus');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 router.use(auth);
@@ -140,7 +140,7 @@ router.get('/:id', async (req, res) => {
     if (!camp.rows.length) return res.status(404).json({ error: 'Not found' });
 
     const influencers = await db.query(
-      `SELECT ci.*, ci.status AS assignment_status, i.name, i.platform, i.platform_link, i.domain, i.followers, i.avg_views, i.rate
+      `SELECT ci.*, ${assignmentStatusSql('ci.status')} AS assignment_status, i.name, i.platform, i.platform_link, i.domain, i.followers, i.avg_views, i.rate
        FROM campaign_influencers ci JOIN influencers i ON i.id = ci.influencer_id
        WHERE ci.campaign_id = $1 ORDER BY ci.created_at`, [req.params.id]
     );
@@ -163,13 +163,15 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const f = req.body;
+    const status = f.status === undefined ? 'planning' : f.status;
+    if (!CAMPAIGN_STATUSES.has(status)) return res.status(400).json({ error: 'Choose a valid campaign status.' });
     const intOrNull = v => (v === '' || v === null || v === undefined) ? null : parseInt(v);
     const result = await db.query(
       `INSERT INTO campaigns (client_id, name, brief, platform, content_type, budget_total,
         start_date, end_date, status, goal_reach, goal_eng_rate, notes, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
       [f.client_id, f.name, f.brief, f.platform, f.content_type, f.budget_total||0,
-       f.start_date||null, f.end_date||null, f.status||'planning', intOrNull(f.goal_reach), intOrNull(f.goal_eng_rate), f.notes, req.user.id]
+       f.start_date||null, f.end_date||null, status, intOrNull(f.goal_reach), intOrNull(f.goal_eng_rate), f.notes, req.user.id]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -178,7 +180,7 @@ router.post('/', async (req, res) => {
 // PATCH /api/campaigns/:id/status — only modify lifecycle; preserve financial and briefing fields.
 router.patch('/:id/status', async (req, res, next) => {
   const { status, expectedStatus } = req.body || {};
-  if (!CAMPAIGN_STATUSES.has(status) || !CAMPAIGN_STATUSES.has(expectedStatus))
+  if (!CAMPAIGN_STATUSES.has(status) || !(expectedStatus === null || (typeof expectedStatus === 'string' && expectedStatus.length <= 50)))
     return res.status(400).json({ error: 'Choose a valid campaign status.' });
   let client;
   try {
@@ -212,14 +214,15 @@ router.patch('/:id/status', async (req, res, next) => {
 router.put('/:id', async (req, res) => {
   try {
     const f = req.body;
+    if (f.status !== undefined && !CAMPAIGN_STATUSES.has(f.status)) return res.status(400).json({ error: 'Choose a valid campaign status.' });
     const intOrNull = v => (v === '' || v === null || v === undefined) ? null : parseInt(v);
     const result = await db.query(
       `UPDATE campaigns SET client_id=$1, name=$2, brief=$3, platform=$4, content_type=$5,
-        budget_total=$6, budget_spent=$7, start_date=$8, end_date=$9, status=$10,
+        budget_total=$6, budget_spent=$7, start_date=$8, end_date=$9, status=COALESCE($10,status),
         goal_reach=$11, goal_eng_rate=$12, actual_reach=$13, actual_eng_rate=$14, notes=$15
        WHERE id=$16 RETURNING *`,
       [f.client_id, f.name, f.brief, f.platform, f.content_type,
-       f.budget_total||0, f.budget_spent||0, f.start_date||null, f.end_date||null, f.status,
+       f.budget_total||0, f.budget_spent||0, f.start_date||null, f.end_date||null, f.status ?? null,
        intOrNull(f.goal_reach), intOrNull(f.goal_eng_rate), intOrNull(f.actual_reach), intOrNull(f.actual_eng_rate), f.notes, req.params.id]
     );
     res.json(result.rows[0]);
@@ -310,14 +313,24 @@ router.post('/:id/influencers/bulk/:action', upload.single('file'), async (req,r
 // PUT /api/campaigns/:id/influencers/:ciId — update assignment status, links, actuals
 router.put('/:id/influencers/:ciId', async (req, res) => {
   try {
-    const f = req.body;
+    const fields = { ...req.body };
+    if (Object.hasOwn(fields, 'status')) {
+      const normalized = normalizeAssignmentStatus(fields.status);
+      if (!normalized) return res.status(400).json({ error: 'Choose a valid assignment status.' });
+      fields.status = normalized;
+    }
+    // Only explicit fields are updated: changing a status must not clear metrics,
+    // notes, links or other fields that were not included in the request.
+    const allowed = ['status','genre','utm_link','live_url','live_date','actual_reach','actual_likes','actual_comments','actual_views','comments','notes'];
+    const keys = allowed.filter(key => Object.hasOwn(fields, key));
+    if (!keys.length) return res.status(400).json({ error: 'Choose an assignment field to update.' });
+    const values = keys.map(key => fields[key]);
+    const set = keys.map((key, i) => `${key}=$${i + 1}`).join(', ');
     const result = await db.query(
-      `UPDATE campaign_influencers SET status=$1, genre=$2, utm_link=$3, live_url=$4, live_date=$5,
-        actual_reach=$6, actual_likes=$7, actual_comments=$8, actual_views=$9, comments=$10, notes=$11
-       WHERE id=$12 AND campaign_id=$13 RETURNING *`,
-      [f.status, f.genre, f.utm_link, f.live_url, f.live_date, f.actual_reach, f.actual_likes,
-       f.actual_comments, f.actual_views, f.comments, f.notes, req.params.ciId, req.params.id]
+      `UPDATE campaign_influencers SET ${set} WHERE id=$${keys.length + 1} AND campaign_id=$${keys.length + 2} RETURNING *`,
+      [...values, req.params.ciId, req.params.id]
     );
+    if (!result.rows.length) return res.status(404).json({ error: 'Assignment not found.' });
     res.json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
