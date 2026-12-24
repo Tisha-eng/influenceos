@@ -5,6 +5,7 @@ import { payments as payApi } from '../lib/api';
 import { PageHeader, statusColor, fmtINR } from '../components/ui';
 import { Upload, FileText, ExternalLink } from 'lucide-react';
 import toast from 'react-hot-toast';
+import InvoiceDownloadButton from '../components/InvoiceDownloadButton';
 
 export function PaymentsPage() {
   const qc = useQueryClient();
@@ -105,14 +106,7 @@ export function PaymentsPage() {
                   {p.invoice_filename ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <FileText size={13} color="#4f46e5" />
-                      <a
-                        href={`${payApi.invoiceUrl(p.id)}?token=${localStorage.getItem('token')}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ fontSize: 12, color: '#4f46e5', textDecoration: 'none', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                        title={p.invoice_filename}>
-                        {p.invoice_filename}
-                      </a>
+                      <InvoiceDownloadButton filename={p.invoice_filename} load={() => payApi.downloadInvoice(p.id)} />
                       <button
                         onClick={() => fileInputRefs.current[p.id]?.click()}
                         title="Replace invoice"

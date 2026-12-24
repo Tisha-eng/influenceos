@@ -62,7 +62,7 @@ export const campaigns = {
   updatePaymentTerm: (id, termId, data) => api.put(`/campaigns/${id}/payment-terms/${termId}`, data),
   deletePaymentTerm: (id, termId) => api.delete(`/campaigns/${id}/payment-terms/${termId}`),
   uploadTermInvoice: (id, termId, file) => { const fd = new FormData(); fd.append('invoice', file); return api.post(`/campaigns/${id}/payment-terms/${termId}/invoice`, fd); },
-  termInvoiceUrl: (id, termId) => `${process.env.REACT_APP_API_URL || '/api'}/campaigns/${id}/payment-terms/${termId}/invoice`,
+  downloadTermInvoice: (id, termId) => api.get(`/campaigns/${id}/payment-terms/${termId}/invoice`, { responseType: 'blob' }),
 };
 export const clients = {
   list: () => api.get('/clients'),
@@ -75,7 +75,7 @@ export const payments = {
   list: (params) => api.get('/payments', { params }),
   update: (id, data) => api.put(`/payments/${id}`, data),
   uploadInvoice: (id, file) => { const fd = new FormData(); fd.append('invoice', file); return api.post(`/payments/${id}/invoice`, fd); },
-  invoiceUrl: (id) => `${process.env.REACT_APP_API_URL || '/api'}/payments/${id}/invoice`,
+  downloadInvoice: (id) => api.get(`/payments/${id}/invoice`, { responseType: 'blob' }),
 };
 export const dashboard = { get: () => api.get('/dashboard') };
 export const importApi = {

@@ -2,6 +2,7 @@ const router = require('express').Router();
 const multer = require('multer');
 const db = require('../db');
 const auth = require('../middleware/auth');
+const { sendInvoice } = require('../invoiceDownload');
 
 router.use(auth);
 
@@ -64,10 +65,8 @@ router.get('/:id/invoice', async (req, res) => {
     );
     const row = result.rows[0];
     if (!row || !row.invoice_pdf) return res.status(404).json({ error: 'No invoice uploaded' });
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${row.invoice_filename || 'invoice.pdf'}"`);
-    res.send(row.invoice_pdf);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+    sendInvoice(res, row.invoice_pdf, row.invoice_filename);
+  } catch (err) { res.status(500).json({ error: 'Unable to download invoice. Please try again.' }); }
 });
 
 module.exports = router;

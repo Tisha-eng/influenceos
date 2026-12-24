@@ -6,6 +6,7 @@ import { campaigns as campApi, influencers as infApi } from '../lib/api';
 import { Card, Btn, Input, Select, Modal, statusColor, fmtINR, fmtNum } from '../components/ui';
 import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText, ChevronDown, Archive } from 'lucide-react';
 import CampaignImport from '../components/CampaignImport';
+import InvoiceDownloadButton from '../components/InvoiceDownloadButton';
 import toast from 'react-hot-toast';
 import { profileUrl } from '../lib/profileUrl.mjs';
 
@@ -401,10 +402,7 @@ export default function CampaignDetailPage() {
                   {t.invoice_filename ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <FileText size={13} color="#4f46e5" />
-                      <a href={`${campApi.termInvoiceUrl(id, t.id)}?token=${localStorage.getItem('token')}`}
-                        target="_blank" rel="noreferrer"
-                        style={{ fontSize: 12, color: '#4f46e5', textDecoration: 'none', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                        title={t.invoice_filename}>{t.invoice_filename}</a>
+                      <InvoiceDownloadButton filename={t.invoice_filename} load={() => campApi.downloadTermInvoice(id, t.id)} maxWidth={110} />
                       <button onClick={() => termFileRefs.current[t.id]?.click()} title="Replace"
                         style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#aaa', fontSize: 10, padding: 0 }}>↑</button>
                     </div>
