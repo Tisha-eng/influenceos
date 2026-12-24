@@ -2,6 +2,7 @@
 import { useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useAuth } from '../context/AuthContext';
 import { campaigns as campApi, influencers as infApi } from '../lib/api';
 import { Card, Badge, Btn, Input, Select, Modal, statusColor, fmtINR, fmtNum } from '../components/ui';
 import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText } from 'lucide-react';
@@ -16,6 +17,32 @@ export default function CampaignDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { user } = useAuth();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteName, setDeleteName] = useState('');
+  const refreshCampaigns = () => {
+    qc.invalidateQueries({ queryKey: ['campaign', id] });
+    qc.invalidateQueries({ queryKey: ['campaigns'] });
+    qc.invalidateQueries({ queryKey: ['dashboard'] });
+  };
+  const statusMut = useMutation({
+    mutationFn: ({ status, expectedStatus }) => campApi.setStatus(id, status, expectedStatus),
+    onSuccess: result => {
+      qc.setQueryData(['campaign', id], previous => ({ ...previous, status: result.status }));
+      refreshCampaigns(); toast.success(result.status === 'archived' ? 'Campaign archived' : 'Campaign status updated');
+    },
+    onError: error => { refreshCampaigns(); toast.error(error); },
+  });
+  const deleteCampaignMut = useMutation({
+    mutationFn: name => campApi.delete(id, name),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: ['campaign', id], exact: true });
+      qc.invalidateQueries({ queryKey: ['campaigns'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      toast.success('Campaign deleted'); navigate('/campaigns');
+    },
+    onError: error => { toast.error(error); refreshCampaigns(); },
+  });
   const [expanded, setExpanded] = useState(false);
   const [showAddInf, setShowAddInf] = useState(false);
   const [infSearch, setInfSearch] = useState('');
@@ -105,6 +132,12 @@ export default function CampaignDetailPage() {
 
   const briefs = [...(camp.briefs || []), ...(camp.brief_filename ? [{ id: null, filename: camp.brief_filename }] : [])];
   const texts = [...(camp.brief_texts || []), ...(camp.brief ? [{ id: 'legacy', text: camp.brief }] : [])];
+  const canDelete = user?.role === 'admin' &&
+    ['planning', 'cancelled', 'archived'].includes(camp.status) &&
+    !(camp.influencers?.length || camp.payments?.length || camp.payment_terms?.length || briefs.length || texts.length ||
+      camp.notes?.trim() || Number(camp.budget_total) !== 0 || Number(camp.budget_spent) !== 0 ||
+      camp.actual_reach != null || camp.actual_eng_rate != null);
+  const statuses = ['planning', 'active', 'completed', 'paused', 'cancelled', 'archived'];
   const deleteButton = (kind, item, label) => (
     <button type="button" aria-label={'Delete ' + kind + ' brief: ' + label.slice(0,60)} title="Delete brief"
       style={{ color: '#b42318', border: 0, background: 'none', padding: 8, cursor: 'pointer', flexShrink: 0 }}
@@ -120,7 +153,7 @@ export default function CampaignDetailPage() {
         <ArrowLeft size={14} /> Back to Campaigns
       </button>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
             <h1 style={{ fontSize: 22, fontWeight: 600, margin: 0 }}>{camp.name}</h1>
@@ -128,9 +161,35 @@ export default function CampaignDetailPage() {
           </div>
           <div style={{ fontSize: 13, color: '#888' }}>{camp.client_name} · {camp.platform} · {camp.content_type}</div>
         </div>
-        <Btn variant="primary" onClick={() => setShowAddInf(true)}><Plus size={14} /> Add Influencer</Btn>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 }}>
+          <label className="ui-field" style={{ minWidth: 155 }}>
+            <span className="ui-field-label">Campaign status</span>
+            <select aria-label="Campaign status" value={camp.status} disabled={statusMut.isPending || deleteCampaignMut.isPending}
+              onChange={e => statusMut.mutate({ status: e.target.value, expectedStatus: camp.status })}>
+              {statuses.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+            </select>
+          </label>
+          <Btn variant="primary" disabled={camp.status === 'archived'} onClick={() => setShowAddInf(true)}><Plus size={14} /> Add Influencer</Btn>
+          <div>
+            <Btn variant="danger" disabled={!canDelete || statusMut.isPending || deleteCampaignMut.isPending}
+              onClick={() => { setDeleteName(''); setDeleteOpen(true); }}><Trash2 size={14} /> Delete Campaign</Btn>
+          </div>
+        </div>
       </div>
 
+      <p style={{ fontSize: 12, color: '#666' }}>
+        Archive a campaign to hide it from the main list while preserving all records; restore by choosing another status.
+        {!canDelete && ' Permanent deletion is available to admins for empty planning, cancelled or archived campaigns only.'}
+      </p>
+      {deleteOpen && <Modal title="Permanently delete campaign?" onClose={() => !deleteCampaignMut.isPending && setDeleteOpen(false)}>
+        <p>This permanently deletes <strong>{camp.name}</strong>. Campaigns with records, briefs or budget cannot be deleted. Archive those instead.</p>
+        <Input label="Type campaign name to confirm" value={deleteName} onChange={setDeleteName} />
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
+          <Btn disabled={deleteCampaignMut.isPending} onClick={() => setDeleteOpen(false)}>Cancel</Btn>
+          <Btn variant="danger" disabled={deleteName !== camp.name || deleteCampaignMut.isPending}
+            onClick={() => deleteCampaignMut.mutate(deleteName)}>{deleteCampaignMut.isPending ? 'Deleting…' : 'Permanently delete'}</Btn>
+        </div>
+      </Modal>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: 12, marginBottom: 20 }}>
         {[
           { label: 'Budget', value: fmtINR(camp.budget_total) },
