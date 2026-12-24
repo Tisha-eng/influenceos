@@ -22,11 +22,11 @@ try { require('./routes/campaigns'); } finally { Module._load = original; }
 const empty = { id:'1', name:'Synthetic', status:'planning', budget_total:0, budget_spent:0 };
 const none = { assignments:[], payments:[], terms:[], files:[], texts:[] };
 const zeroImpact = { assignments:0, files:0, texts:0, placeholders:0 };
-function setup(campaign=empty, dependencies=none, role='admin', lockedRole=role) {
+function setup(campaign=empty, dependencies=none, accountExists=true, lockedAccountExists=accountExists) {
   const calls=[];
   const client={ query: async (sql, params) => {
     calls.push({sql,params});
-    if (sql.startsWith('SELECT role')) return { rows: [{ role: lockedRole }] };
+    if (sql.startsWith('SELECT id FROM users')) return { rows: lockedAccountExists ? [{ id:'team-user' }] : [] };
     if (sql.startsWith('SELECT id, name') || sql.startsWith('SELECT id, status FROM campaigns')) return { rows:campaign ? [campaign] : [] };
     if (sql.includes('FROM campaign_influencers WHERE campaign_id')) return { rows: dependencies.assignments };
     if (sql.includes('FROM payments p WHERE')) return { rows: dependencies.payments };
@@ -36,7 +36,7 @@ function setup(campaign=empty, dependencies=none, role='admin', lockedRole=role)
     return { rows:[] };
   }, release:()=>calls.push({sql:'release'}) };
   db.query = async (sql,params) => {
-    if (sql.startsWith('SELECT role')) return { rows:[{role}] };
+    if (sql.startsWith('SELECT id FROM users')) return { rows:accountExists ? [{id:'team-user'}] : [] };
     if (sql.startsWith('SELECT to_regclass')) return {rows:[{relation:true,texts:true}]};
     return client.query(sql,params);
   };
@@ -63,12 +63,20 @@ test('status validation, stale compare and archive/restore',async()=>{
   setup();assert.equal((await invoke('patch /:id/status',{status:'archived',expectedStatus:'planning'})).body.status,'archived');
   setup({...empty,status:'archived'});assert.equal((await invoke('patch /:id/status',{status:'planning',expectedStatus:'archived'})).body.status,'planning');
 });
-test('current database role overrides stale JWT claim and role is checked inside lock',async()=>{
-  let calls=setup(empty,none,'member');assert.equal((await invoke('get /:id/deletion-preview',{},'admin')).code,403);
-  assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:zeroImpact},'admin')).code,403);assert.equal(calls.length,0);
-  calls=setup(empty,none,'admin','member');assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:zeroImpact})).code,403);
+test('existing authenticated members and admins can delete, missing accounts cannot',async()=>{
+  for(const role of ['member','admin']) {
+    const calls=setup();
+    assert.equal((await invoke('get /:id/deletion-preview',{},role)).body.canDelete,true);
+    assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:zeroImpact},role)).code,200);
+    assert.ok(calls.some(c=>c.sql.includes('SELECT id FROM users')&&c.sql.includes('FOR SHARE')));
+  }
+  let calls=setup(empty,none,false);
+  assert.equal((await invoke('get /:id/deletion-preview',{},'admin')).code,403);
+  assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:zeroImpact},'admin')).code,403);
+  assert.equal(calls.length,0);
+  calls=setup(empty,none,true,false);
+  assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:zeroImpact},'admin')).code,403);
   assert.ok(!calls.some(c=>c.sql.startsWith('DELETE')));
-  setup(empty,none,'admin');assert.equal((await invoke('get /:id/deletion-preview',{},'member')).body.canDelete,true);
 });
 test('exact name and fresh impact are required', async()=>{
   let calls=setup();assert.equal((await invoke('delete /:id',{confirmName:'wrong',expectedImpact:zeroImpact})).code,400);
