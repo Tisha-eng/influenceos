@@ -2,7 +2,6 @@
 import { useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useAuth } from '../context/AuthContext';
 import { campaigns as campApi, influencers as infApi } from '../lib/api';
 import { Card, Btn, Input, Select, Modal, statusColor, fmtINR, fmtNum } from '../components/ui';
 import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText, ChevronDown, Archive } from 'lucide-react';
@@ -17,9 +16,12 @@ export default function CampaignDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { user } = useAuth();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteName, setDeleteName] = useState('');
+  const deletionPreview = useQuery({
+    queryKey: ['campaign-deletion-preview', id], queryFn: () => campApi.deletionPreview(id),
+    enabled: deleteOpen, retry: false, staleTime: 0, gcTime: 0,
+  });
   const refreshCampaigns = () => {
     qc.invalidateQueries({ queryKey: ['campaign', id] });
     qc.invalidateQueries({ queryKey: ['campaigns'] });
@@ -34,14 +36,14 @@ export default function CampaignDetailPage() {
     onError: error => { refreshCampaigns(); toast.error(error); },
   });
   const deleteCampaignMut = useMutation({
-    mutationFn: name => campApi.delete(id, name),
+    mutationFn: ({ name, impact }) => campApi.delete(id, name, impact),
     onSuccess: () => {
       qc.removeQueries({ queryKey: ['campaign', id], exact: true });
       qc.invalidateQueries({ queryKey: ['campaigns'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
       toast.success('Campaign deleted'); navigate('/campaigns');
     },
-    onError: error => { toast.error(error); refreshCampaigns(); },
+    onError: error => { toast.error(error); refreshCampaigns(); deletionPreview.refetch(); setDeleteName(''); },
   });
   const [expanded, setExpanded] = useState(false);
   const [showAddInf, setShowAddInf] = useState(false);
@@ -132,20 +134,8 @@ export default function CampaignDetailPage() {
 
   const briefs = [...(camp.briefs || []), ...(camp.brief_filename ? [{ id: null, filename: camp.brief_filename }] : [])];
   const texts = [...(camp.brief_texts || []), ...(camp.brief ? [{ id: 'legacy', text: camp.brief }] : [])];
-  // Explain visible blockers without relaxing the server's authoritative deletion checks.
-  const deletionReasons = [
-    user?.role !== 'admin' && 'Only an administrator can permanently delete campaigns.',
-    !['planning', 'cancelled', 'archived'].includes(camp.status) && 'Campaign is not in Planning, Cancelled or Archived status.',
-    camp.influencers?.length > 0 && `${camp.influencers.length} assigned influencer(s)`,
-    camp.payments?.length > 0 && `${camp.payments.length} payment record(s)`,
-    camp.payment_terms?.length > 0 && `${camp.payment_terms.length} payment term(s)`,
-    briefs.length > 0 && `${briefs.length} attached brief file(s)`,
-    texts.length > 0 && `${texts.length} saved brief text(s)`,
-    camp.notes?.trim() && 'Saved campaign notes',
-    (Number(camp.budget_total) !== 0 || Number(camp.budget_spent) !== 0) && 'Budget or spend recorded',
-    (camp.actual_reach != null || camp.actual_eng_rate != null) && 'Campaign performance data',
-  ].filter(Boolean);
-  const canDelete = deletionReasons.length === 0;
+  const preview = deletionPreview.data;
+  const canDelete = Boolean(preview?.canDelete && !deletionPreview.isFetching && !deletionPreview.isError);
   const lifecycleBusy = statusMut.isPending || deleteCampaignMut.isPending;
   const statuses = ['planning', 'active', 'completed', 'paused', 'cancelled', 'archived'];
   const deleteButton = (kind, item, label) => (
@@ -186,22 +176,29 @@ export default function CampaignDetailPage() {
       </header>
       {camp.status === 'archived' && <p className="campaign-archive-note"><Archive size={15} aria-hidden="true" /> This campaign is archived. Choose another status to restore it to the main list.</p>}
 
-      {deleteOpen && <Modal title={canDelete ? 'Permanently delete campaign?' : 'Campaign is protected'} onClose={() => !lifecycleBusy && setDeleteOpen(false)}>
-        {canDelete ? <>
-          <p>This permanently deletes <strong>{camp.name}</strong>. This cannot be undone. You can archive it instead to keep its records.</p>
-          <Input label="Type campaign name to confirm" value={deleteName} onChange={setDeleteName} />
-        </> : <>
-          <p><strong>{camp.name}</strong> cannot be permanently deleted because:</p>
-          <ul className="campaign-delete-reasons">{deletionReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
-          <p>Archive it instead to hide it from the main list while keeping all associated records. You can restore it later by changing its status.</p>
-        </>}
+      {deleteOpen && <Modal title="Permanently delete campaign?" onClose={() => !lifecycleBusy && setDeleteOpen(false)}>
+        {deletionPreview.isFetching ? <p role="status">Checking your access and campaign records…</p> :
+          deletionPreview.isError ? <p role="alert">{String(deletionPreview.error)}</p> :
+          preview ? <>
+            <p>This permanently deletes <strong>{preview.name}</strong> and its campaign-specific content. Master influencer profiles are not deleted.</p>
+            <ul className="campaign-delete-reasons">
+              <li>{preview.impact.assignments} assigned influencer(s) will be unlinked</li>
+              <li>{preview.impact.files} brief file(s) and {preview.impact.texts} saved brief text(s) will be deleted</li>
+              {!!preview.impact.placeholders && <li>{preview.impact.placeholders} empty zero-value pending payment placeholder(s) will be deleted</li>}
+            </ul>
+            {!preview.canDelete ? <>
+              <p role="alert"><strong>Deletion blocked to preserve financial history:</strong></p>
+              <ul className="campaign-delete-reasons">{preview.blockers.map(reason => <li key={reason}>{reason}</li>)}</ul>
+              <p>These records have not been changed.</p>
+            </> : <>
+              <p>This cannot be undone. Type the exact name below to confirm.</p>
+              <Input label="Type campaign name to confirm" value={deleteName} onChange={setDeleteName} />
+            </>}
+          </> : <p role="status">Checking campaign records…</p>}
         <div className="campaign-dialog-actions">
           <Btn size="sm" disabled={lifecycleBusy} onClick={() => setDeleteOpen(false)}>{canDelete ? 'Cancel' : 'Close'}</Btn>
-          {camp.status !== 'archived' && <Btn size="sm" variant={canDelete ? 'default' : 'primary'} disabled={lifecycleBusy} onClick={() => {
-            statusMut.mutate({ status: 'archived', expectedStatus: camp.status }, { onSuccess: () => setDeleteOpen(false) });
-          }}><Archive size={14} /> Archive campaign</Btn>}
-          {canDelete && <Btn size="sm" variant="danger" disabled={deleteName !== camp.name || lifecycleBusy}
-            onClick={() => deleteCampaignMut.mutate(deleteName)}>{deleteCampaignMut.isPending ? 'Deleting…' : 'Permanently delete'}</Btn>}
+          {canDelete && <Btn size="sm" variant="danger" disabled={deleteName !== preview.name || lifecycleBusy}
+            onClick={() => deleteCampaignMut.mutate({ name: deleteName, impact: preview.impact })}>{deleteCampaignMut.isPending ? 'Deleting…' : 'Permanently delete'}</Btn>}
         </div>
       </Modal>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: 12, marginBottom: 20 }}>

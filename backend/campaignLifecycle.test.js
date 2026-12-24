@@ -20,16 +20,26 @@ Module._load = function(name, parent, isMain) {
 try { require('./routes/campaigns'); } finally { Module._load = original; }
 
 const empty = { id:'1', name:'Synthetic', status:'planning', budget_total:0, budget_spent:0 };
-const none = { assignments:false, payments:false, terms:false, files:false, texts:false };
-function setup(campaign=empty, dependencies=none) {
+const none = { assignments:[], payments:[], terms:[], files:[], texts:[] };
+const zeroImpact = { assignments:0, files:0, texts:0, placeholders:0 };
+function setup(campaign=empty, dependencies=none, role='admin', lockedRole=role) {
   const calls=[];
   const client={ query: async (sql, params) => {
     calls.push({sql,params});
-    if (sql.startsWith('SELECT id,')) return { rows:campaign ? [campaign] : [] };
-    if (sql.startsWith('SELECT\n')) return { rows:[dependencies] };
+    if (sql.startsWith('SELECT role')) return { rows: [{ role: lockedRole }] };
+    if (sql.startsWith('SELECT id, name') || sql.startsWith('SELECT id, status FROM campaigns')) return { rows:campaign ? [campaign] : [] };
+    if (sql.includes('FROM campaign_influencers WHERE campaign_id')) return { rows: dependencies.assignments };
+    if (sql.includes('FROM payments p WHERE')) return { rows: dependencies.payments };
+    if (sql.includes('FROM campaign_payment_terms WHERE')) return { rows: dependencies.terms };
+    if (sql.includes('FROM campaign_briefs WHERE')) return { rows: dependencies.files };
+    if (sql.includes('FROM campaign_brief_texts WHERE')) return { rows: dependencies.texts };
     return { rows:[] };
   }, release:()=>calls.push({sql:'release'}) };
-  db.query = async () => ({rows:[{relation:true,texts:true}]});
+  db.query = async (sql,params) => {
+    if (sql.startsWith('SELECT role')) return { rows:[{role}] };
+    if (sql.startsWith('SELECT to_regclass')) return {rows:[{relation:true,texts:true}]};
+    return client.query(sql,params);
+  };
   db.getClient=async()=>client;
   return calls;
 }
@@ -53,22 +63,52 @@ test('status validation, stale compare and archive/restore',async()=>{
   setup();assert.equal((await invoke('patch /:id/status',{status:'archived',expectedStatus:'planning'})).body.status,'archived');
   setup({...empty,status:'archived'});assert.equal((await invoke('patch /:id/status',{status:'planning',expectedStatus:'archived'})).body.status,'planning');
 });
-test('only admin may delete and exact name is required',async()=>{
-  let calls=setup();assert.equal((await invoke('delete /:id',{confirmName:'Synthetic'},'member')).code,403);assert.equal(calls.length,0);
-  calls=setup();assert.equal((await invoke('delete /:id',{confirmName:'wrong'})).code,400);assert.ok(!calls.some(c=>c.sql.startsWith('DELETE')));
+test('current database role overrides stale JWT claim and role is checked inside lock',async()=>{
+  let calls=setup(empty,none,'member');assert.equal((await invoke('get /:id/deletion-preview',{},'admin')).code,403);
+  assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:zeroImpact},'admin')).code,403);assert.equal(calls.length,0);
+  calls=setup(empty,none,'admin','member');assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:zeroImpact})).code,403);
+  assert.ok(!calls.some(c=>c.sql.startsWith('DELETE')));
+  setup(empty,none,'admin');assert.equal((await invoke('get /:id/deletion-preview',{},'member')).body.canDelete,true);
 });
-test('all dependent data and meaningful campaign state block deletion', async()=>{
-  for(const name of Object.keys(none)) {
-    const calls=setup(empty,{...none,[name]:true});assert.equal((await invoke('delete /:id',{confirmName:'Synthetic'})).code,409,name);
-    assert.ok(!calls.some(c=>c.sql.startsWith('DELETE')),name);
+test('exact name and fresh impact are required', async()=>{
+  let calls=setup();assert.equal((await invoke('delete /:id',{confirmName:'wrong',expectedImpact:zeroImpact})).code,400);
+  assert.ok(!calls.some(c=>c.sql.startsWith('DELETE')));
+  for(const expectedImpact of [undefined,{...zeroImpact,assignments:1}]) {
+    calls=setup();assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact})).code,409);
+    assert.ok(!calls.some(c=>c.sql.startsWith('DELETE')));
   }
-  for(const campaign of [{...empty,brief:'text'},{...empty,has_file:true},{...empty,notes:'note'},{...empty,budget_total:1},{...empty,budget_spent:1},{...empty,actual_reach:0},{...empty,status:'completed'},{...empty,status:'active'}]) {
-    const calls=setup(campaign);assert.equal((await invoke('delete /:id',{confirmName:'Synthetic'})).code,409);
+});
+test('nonfinancial linked data, active campaign and budget estimate do not block deletion',async()=>{
+  const dependencies={...none,assignments:[{id:'a',agreed_rate:0,status:'outreach'}],files:[{id:'f'}],texts:[{id:'t'}],payments:[{id:'p',placeholder:true}]};
+  const campaign={...empty,status:'active',budget_total:100,notes:'note',brief:'legacy',has_file:true,actual_reach:1};
+  const calls=setup(campaign,dependencies);
+  const preview=await invoke('get /:id/deletion-preview',{},'member');
+  assert.equal(preview.body.canDelete,true);assert.deepEqual(preview.body.impact,{assignments:1,files:2,texts:2,placeholders:1});
+  const r=await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:preview.body.impact},'member');
+  assert.equal(r.code,200);
+  assert.ok(calls.some(c=>c.sql.includes('FOR UPDATE OF p')));
+  assert.ok(calls.some(c=>c.sql.startsWith('DELETE FROM payments')&&c.params[0][0]==='p'));
+  assert.ok(calls.some(c=>c.sql.startsWith('DELETE FROM campaigns')));
+  assert.ok(calls.some(c=>c.sql.includes("'deleted'")));
+  assert.ok(calls.some(c=>c.sql==='COMMIT'));
+});
+test('financial records, terms, agreed fees and recorded spend remain protected', async()=>{
+  for(const [campaign,dependencies] of [
+    [empty,{...none,payments:[{id:'p',placeholder:false}]}],
+    [empty,{...none,terms:[{id:'t'}]}],
+    [empty,{...none,assignments:[{id:'a',agreed_rate:1,status:'outreach'}]}],
+    [empty,{...none,assignments:[{id:'a',agreed_rate:0,status:'paid'}]}],
+    [{...empty,budget_spent:1},none]
+  ]) {
+    const calls=setup(campaign,dependencies);
+    const preview=await invoke('get /:id/deletion-preview',{});
+    assert.equal(preview.body.canDelete,false);assert.ok(preview.body.blockers.length);
+    assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:preview.body.impact})).code,409);
     assert.ok(!calls.some(c=>c.sql.startsWith('DELETE')));
   }
 });
 test('empty confirmed campaign deletes under lock and logs it',async()=>{
-  const calls=setup();assert.equal((await invoke('delete /:id',{confirmName:'Synthetic'})).code,200);
+  const calls=setup();assert.equal((await invoke('delete /:id',{confirmName:'Synthetic',expectedImpact:zeroImpact})).code,200);
   assert.ok(calls.some(c=>c.sql.includes('FOR UPDATE')));
   assert.ok(calls.some(c=>c.sql.startsWith('DELETE FROM campaigns')));
   assert.ok(calls.some(c=>c.sql.includes("'deleted'")));
