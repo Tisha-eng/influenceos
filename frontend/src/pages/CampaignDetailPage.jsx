@@ -4,8 +4,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../context/AuthContext';
 import { campaigns as campApi, influencers as infApi } from '../lib/api';
-import { Card, Badge, Btn, Input, Select, Modal, statusColor, fmtINR, fmtNum } from '../components/ui';
-import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText } from 'lucide-react';
+import { Card, Btn, Input, Select, Modal, statusColor, fmtINR, fmtNum } from '../components/ui';
+import { ArrowLeft, Plus, ExternalLink, Trash2, Upload, FileText, ChevronDown, Archive } from 'lucide-react';
 import CampaignImport from '../components/CampaignImport';
 import toast from 'react-hot-toast';
 import { profileUrl } from '../lib/profileUrl.mjs';
@@ -132,11 +132,21 @@ export default function CampaignDetailPage() {
 
   const briefs = [...(camp.briefs || []), ...(camp.brief_filename ? [{ id: null, filename: camp.brief_filename }] : [])];
   const texts = [...(camp.brief_texts || []), ...(camp.brief ? [{ id: 'legacy', text: camp.brief }] : [])];
-  const canDelete = user?.role === 'admin' &&
-    ['planning', 'cancelled', 'archived'].includes(camp.status) &&
-    !(camp.influencers?.length || camp.payments?.length || camp.payment_terms?.length || briefs.length || texts.length ||
-      camp.notes?.trim() || Number(camp.budget_total) !== 0 || Number(camp.budget_spent) !== 0 ||
-      camp.actual_reach != null || camp.actual_eng_rate != null);
+  // Explain visible blockers without relaxing the server's authoritative deletion checks.
+  const deletionReasons = [
+    user?.role !== 'admin' && 'Only an administrator can permanently delete campaigns.',
+    !['planning', 'cancelled', 'archived'].includes(camp.status) && 'Campaign is not in Planning, Cancelled or Archived status.',
+    camp.influencers?.length > 0 && `${camp.influencers.length} assigned influencer(s)`,
+    camp.payments?.length > 0 && `${camp.payments.length} payment record(s)`,
+    camp.payment_terms?.length > 0 && `${camp.payment_terms.length} payment term(s)`,
+    briefs.length > 0 && `${briefs.length} attached brief file(s)`,
+    texts.length > 0 && `${texts.length} saved brief text(s)`,
+    camp.notes?.trim() && 'Saved campaign notes',
+    (Number(camp.budget_total) !== 0 || Number(camp.budget_spent) !== 0) && 'Budget or spend recorded',
+    (camp.actual_reach != null || camp.actual_eng_rate != null) && 'Campaign performance data',
+  ].filter(Boolean);
+  const canDelete = deletionReasons.length === 0;
+  const lifecycleBusy = statusMut.isPending || deleteCampaignMut.isPending;
   const statuses = ['planning', 'active', 'completed', 'paused', 'cancelled', 'archived'];
   const deleteButton = (kind, item, label) => (
     <button type="button" aria-label={'Delete ' + kind + ' brief: ' + label.slice(0,60)} title="Delete brief"
@@ -153,41 +163,45 @@ export default function CampaignDetailPage() {
         <ArrowLeft size={14} /> Back to Campaigns
       </button>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-            <h1 style={{ fontSize: 22, fontWeight: 600, margin: 0 }}>{camp.name}</h1>
-            <Badge label={camp.status} color={statusColor(camp.status)} />
+      <header className="campaign-heading">
+        <div className="campaign-heading-copy">
+          <div className="campaign-title-row">
+            <h1>{camp.name}</h1>
+            <label className={`campaign-status ui-badge-${statusColor(camp.status)}`}>
+              <span className="campaign-status-dot" aria-hidden="true" />
+              <select aria-label="Campaign status" value={camp.status} disabled={lifecycleBusy}
+                onChange={e => statusMut.mutate({ status: e.target.value, expectedStatus: camp.status })}>
+                {statuses.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+              </select>
+              <ChevronDown size={13} aria-hidden="true" />
+            </label>
           </div>
-          <div style={{ fontSize: 13, color: '#888' }}>{camp.client_name} · {camp.platform} · {camp.content_type}</div>
+          <div className="campaign-subtitle">{[camp.client_name, camp.platform, camp.content_type].filter(Boolean).join(' · ')}</div>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 }}>
-          <label className="ui-field" style={{ minWidth: 155 }}>
-            <span className="ui-field-label">Campaign status</span>
-            <select aria-label="Campaign status" value={camp.status} disabled={statusMut.isPending || deleteCampaignMut.isPending}
-              onChange={e => statusMut.mutate({ status: e.target.value, expectedStatus: camp.status })}>
-              {statuses.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
-            </select>
-          </label>
-          <Btn variant="primary" disabled={camp.status === 'archived'} onClick={() => setShowAddInf(true)}><Plus size={14} /> Add Influencer</Btn>
-          <div>
-            <Btn variant="danger" disabled={!canDelete || statusMut.isPending || deleteCampaignMut.isPending}
-              onClick={() => { setDeleteName(''); setDeleteOpen(true); }}><Trash2 size={14} /> Delete Campaign</Btn>
-          </div>
+        <div className="campaign-heading-actions">
+          <Btn size="sm" variant="primary" disabled={camp.status === 'archived'} onClick={() => setShowAddInf(true)}><Plus size={13} /> Add Influencer</Btn>
+          <button type="button" className="campaign-delete-action" aria-label="Delete campaign" disabled={lifecycleBusy}
+            onClick={() => { setDeleteName(''); setDeleteOpen(true); }}><Trash2 size={14} /> Delete</button>
         </div>
-      </div>
+      </header>
+      {camp.status === 'archived' && <p className="campaign-archive-note"><Archive size={15} aria-hidden="true" /> This campaign is archived. Choose another status to restore it to the main list.</p>}
 
-      <p style={{ fontSize: 12, color: '#666' }}>
-        Archive a campaign to hide it from the main list while preserving all records; restore by choosing another status.
-        {!canDelete && ' Permanent deletion is available to admins for empty planning, cancelled or archived campaigns only.'}
-      </p>
-      {deleteOpen && <Modal title="Permanently delete campaign?" onClose={() => !deleteCampaignMut.isPending && setDeleteOpen(false)}>
-        <p>This permanently deletes <strong>{camp.name}</strong>. Campaigns with records, briefs or budget cannot be deleted. Archive those instead.</p>
-        <Input label="Type campaign name to confirm" value={deleteName} onChange={setDeleteName} />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
-          <Btn disabled={deleteCampaignMut.isPending} onClick={() => setDeleteOpen(false)}>Cancel</Btn>
-          <Btn variant="danger" disabled={deleteName !== camp.name || deleteCampaignMut.isPending}
-            onClick={() => deleteCampaignMut.mutate(deleteName)}>{deleteCampaignMut.isPending ? 'Deleting…' : 'Permanently delete'}</Btn>
+      {deleteOpen && <Modal title={canDelete ? 'Permanently delete campaign?' : 'Campaign is protected'} onClose={() => !lifecycleBusy && setDeleteOpen(false)}>
+        {canDelete ? <>
+          <p>This permanently deletes <strong>{camp.name}</strong>. This cannot be undone. You can archive it instead to keep its records.</p>
+          <Input label="Type campaign name to confirm" value={deleteName} onChange={setDeleteName} />
+        </> : <>
+          <p><strong>{camp.name}</strong> cannot be permanently deleted because:</p>
+          <ul className="campaign-delete-reasons">{deletionReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
+          <p>Archive it instead to hide it from the main list while keeping all associated records. You can restore it later by changing its status.</p>
+        </>}
+        <div className="campaign-dialog-actions">
+          <Btn size="sm" disabled={lifecycleBusy} onClick={() => setDeleteOpen(false)}>{canDelete ? 'Cancel' : 'Close'}</Btn>
+          {camp.status !== 'archived' && <Btn size="sm" variant={canDelete ? 'default' : 'primary'} disabled={lifecycleBusy} onClick={() => {
+            statusMut.mutate({ status: 'archived', expectedStatus: camp.status }, { onSuccess: () => setDeleteOpen(false) });
+          }}><Archive size={14} /> Archive campaign</Btn>}
+          {canDelete && <Btn size="sm" variant="danger" disabled={deleteName !== camp.name || lifecycleBusy}
+            onClick={() => deleteCampaignMut.mutate(deleteName)}>{deleteCampaignMut.isPending ? 'Deleting…' : 'Permanently delete'}</Btn>}
         </div>
       </Modal>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: 12, marginBottom: 20 }}>
