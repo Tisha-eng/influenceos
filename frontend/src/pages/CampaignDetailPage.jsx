@@ -10,6 +10,7 @@ import toast from 'react-hot-toast';
 import { profileUrl } from '../lib/profileUrl.mjs';
 
 const CI_STATUSES = ['outreach', 'script_pending', 'script_approved', 'content_live', 'paid'];
+const EMPTY_ASSIGNMENT = { influencer_id: '', agreed_rate: '', content_type: 'reel', deliverable_count: 1, genre: '' };
 const CI_STATUS_LABELS = { outreach: 'Outreach', script_pending: 'Script Pending', script_approved: 'Script Approved', content_live: 'Live', paid: 'Paid' };
 
 export default function CampaignDetailPage() {
@@ -48,7 +49,7 @@ export default function CampaignDetailPage() {
   const [expanded, setExpanded] = useState(false);
   const [showAddInf, setShowAddInf] = useState(false);
   const [infSearch, setInfSearch] = useState('');
-  const [addForm, setAddForm] = useState({ influencer_id: '', agreed_rate: '', content_type: 'reel', deliverable_count: 1, genre: '' });
+  const [addForm, setAddForm] = useState(EMPTY_ASSIGNMENT);
   const [showAddTerm, setShowAddTerm] = useState(false);
   const [termForm, setTermForm] = useState({ package_name: '', term_label: '', percentage: '', due_date: '', amount: '', gst: '', due_amount: '', status: 'pending' });
   const termFileRefs = useRef({});
@@ -82,7 +83,8 @@ export default function CampaignDetailPage() {
 
   const addInfMut = useMutation({
     mutationFn: (data) => campApi.addInfluencer(id, data),
-    onSuccess: () => { refreshCampaigns(); setShowAddInf(false); toast.success('Influencer added to campaign'); },
+    onSuccess: result => { refreshCampaigns(); setShowAddInf(false); setAddForm(EMPTY_ASSIGNMENT); setInfSearch('');
+      toast.success(result.already_assigned ? 'Already assigned; payment history unchanged' : result.payment_created ? 'Influencer added; one pending payment recorded' : 'Influencer added; no payment obligation recorded'); },
     onError: e => toast.error(e),
   });
 
@@ -441,14 +443,15 @@ export default function CampaignDetailPage() {
                 </div>
               )}
             </div>
-            <Input label="Agreed Rate (₹)" type="number" value={addForm.agreed_rate} onChange={v => setAddForm(p => ({ ...p, agreed_rate: v }))} />
+            <Input label="Agreed total fee (₹)" type="number" value={addForm.agreed_rate} onChange={v => setAddForm(p => ({ ...p, agreed_rate: v }))} />
+            <p style={{ margin: '-5px 0 0', fontSize: 12, color: '#687992' }}>Total for all deliverables, not per deliverable. A positive total creates one pending payment; leave blank or enter zero if no payment obligation is agreed yet.</p>
             <Select label="Content Type" value={addForm.content_type} onChange={v => setAddForm(p => ({ ...p, content_type: v }))} options={['reel','post','story','video','short','mixed']} />
             <Input label="Deliverable Count" type="number" value={addForm.deliverable_count} onChange={v => setAddForm(p => ({ ...p, deliverable_count: v }))} />
             <Input label="Genre / Content Theme" value={addForm.genre} onChange={v => setAddForm(p => ({ ...p, genre: v }))} placeholder="Awareness, exam promo, etc." />
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
             <Btn onClick={() => setShowAddInf(false)}>Cancel</Btn>
-            <Btn variant="primary" onClick={() => addInfMut.mutate(addForm)} disabled={!addForm.influencer_id || addInfMut.isPending}>
+            <Btn variant="primary" onClick={() => addInfMut.mutate({ ...addForm, payment_amount_basis: 'assignment_total' })} disabled={!addForm.influencer_id || addInfMut.isPending}>
               {addInfMut.isPending ? 'Adding…' : 'Add to Campaign'}
             </Btn>
           </div>

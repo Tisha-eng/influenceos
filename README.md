@@ -220,7 +220,7 @@ Existing records are updated; new ones are created. No duplicates.
 
 **Add influencers to a campaign:**
 1. Open the campaign → **Add Influencer**
-2. Search by name → set agreed rate + content type → Add
+2. Search by name → enter the **total agreed creator fee for all deliverables** (not a per-deliverable rate) + content type → Add. A positive fee creates one pending payment atomically with the new assignment; blank or zero creates no payment obligation. Re-adding an unchanged assignment does not create another payment. Existing or imported payment history is not automatically corrected.
 3. A payment record is automatically created
 
 **Track deliverables — update each influencer's status:**
