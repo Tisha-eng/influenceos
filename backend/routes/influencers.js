@@ -51,7 +51,9 @@ router.get('/:id', async (req, res) => {
 
     // payment history
     const payments = await db.query(
-      `SELECT p.*, c.name as campaign_name FROM payments p
+      `SELECT p.id, p.campaign_influencer_id, p.influencer_id, p.campaign_id, p.amount, p.status,
+       p.due_date, p.paid_date, p.payment_method, p.invoice_number, p.notes, p.created_at,
+       p.updated_at, p.invoice_filename, c.name as campaign_name FROM payments p
        LEFT JOIN campaigns c ON c.id = p.campaign_id
        WHERE p.influencer_id = $1 ORDER BY p.created_at DESC`, [req.params.id]
     );

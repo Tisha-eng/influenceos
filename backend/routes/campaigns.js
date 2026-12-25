@@ -9,6 +9,11 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 
 router.use(auth);
 
+// Invoice bytes are served only by the dedicated authenticated download route.
+// Preserve existing payment-term metadata for detail and write responses.
+const PAYMENT_TERM_METADATA = `id, campaign_id, package_name, term_label, percentage,
+  due_date, amount, gst, due_amount, status, created_at, updated_at, invoice_filename`;
+
 // Existing Render services start with node server.js, without a migration step.
 let schemaReady;
 function ensureBriefs() {
@@ -148,12 +153,14 @@ router.get('/:id', async (req, res) => {
     );
 
     const payments = await db.query(
-      `SELECT p.*, i.name as influencer_name FROM payments p
+      `SELECT p.id, p.campaign_influencer_id, p.influencer_id, p.campaign_id, p.amount, p.status,
+       p.due_date, p.paid_date, p.payment_method, p.invoice_number, p.notes, p.created_at,
+       p.updated_at, p.invoice_filename, i.name as influencer_name FROM payments p
        JOIN influencers i ON i.id = p.influencer_id WHERE p.campaign_id = $1`, [req.params.id]
     );
 
     const paymentTerms = await db.query(
-      `SELECT * FROM campaign_payment_terms WHERE campaign_id = $1 ORDER BY created_at`, [req.params.id]
+      `SELECT ${PAYMENT_TERM_METADATA} FROM campaign_payment_terms WHERE campaign_id = $1 ORDER BY created_at`, [req.params.id]
     );
 
     delete camp.rows[0].brief_file;
@@ -345,7 +352,7 @@ router.post('/:id/payment-terms', async (req, res) => {
     const f = req.body;
     const result = await db.query(
       `INSERT INTO campaign_payment_terms (campaign_id, package_name, term_label, percentage, due_date, amount, gst, due_amount, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING ${PAYMENT_TERM_METADATA}`,
       [req.params.id, f.package_name, f.term_label, f.percentage||0, f.due_date, f.amount||0, f.gst||0, f.due_amount||0, f.status||'pending']
     );
     res.status(201).json(result.rows[0]);
@@ -359,7 +366,7 @@ router.put('/:id/payment-terms/:termId', async (req, res) => {
     const result = await db.query(
       `UPDATE campaign_payment_terms SET package_name=$1, term_label=$2, percentage=$3, due_date=$4,
         amount=$5, gst=$6, due_amount=$7, status=$8
-       WHERE id=$9 AND campaign_id=$10 RETURNING *`,
+       WHERE id=$9 AND campaign_id=$10 RETURNING ${PAYMENT_TERM_METADATA}`,
       [f.package_name, f.term_label, f.percentage||0, f.due_date, f.amount||0, f.gst||0, f.due_amount||0, f.status||'pending', req.params.termId, req.params.id]
     );
     res.json(result.rows[0]);
