@@ -31,7 +31,7 @@ router.post('/register', async (req, res) => {
     const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, process.env.JWT_SECRET, { expiresIn: '7d' });
     res.json({ token, user });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
@@ -46,15 +46,17 @@ router.post('/login', async (req, res) => {
     const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, process.env.JWT_SECRET, { expiresIn: '7d' });
     res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Internal server error' });
   }
 });
 
 // GET /api/auth/me
 const auth = require('../middleware/auth');
-router.get('/me', auth, async (req, res) => {
-  const result = await db.query('SELECT id, name, email, role, created_at FROM users WHERE id=$1', [req.user.id]);
-  res.json(result.rows[0]);
+router.get('/me', auth, async (req, res, next) => {
+  try {
+    const result = await db.query('SELECT id, name, email, role, created_at FROM users WHERE id=$1', [req.user.id]);
+    res.json(result.rows[0]);
+  } catch (err) { next(err); }
 });
 
 module.exports = router;

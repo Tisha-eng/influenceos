@@ -47,10 +47,7 @@ app.use('/api/dashboard', require('./routes/dashboard'));
 app.get('/health', (req, res) => res.json({ status: 'ok', campaignImportVersion: 2, ts: new Date() }));
 
 // Global error handler
-app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
-});
+app.use(require('./requestErrors'));
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => console.log(`InfluenceOS API running on port ${PORT}`));

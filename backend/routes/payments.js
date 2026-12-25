@@ -28,7 +28,7 @@ router.get('/', async (req, res) => {
       params
     );
     res.json(result.rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 router.put('/:id', async (req, res) => {
@@ -40,7 +40,7 @@ router.put('/:id', async (req, res) => {
       [status, paid_date, payment_method, invoice_number, notes, amount, req.params.id]
     );
     res.json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // POST /api/payments/:id/invoice — upload PDF
@@ -53,7 +53,7 @@ router.post('/:id/invoice', upload.single('invoice'), async (req, res) => {
       [req.file.buffer, req.file.originalname, req.params.id]
     );
     res.json({ success: true, filename: req.file.originalname });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // GET /api/payments/:id/invoice — download PDF

@@ -53,7 +53,7 @@ router.get('/', async (req, res) => {
       recent_activity: activity.rows,
       active_campaigns,
     });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 module.exports = router;

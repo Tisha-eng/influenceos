@@ -33,7 +33,7 @@ router.get('/', async (req, res) => {
     );
 
     res.json({ total: parseInt(countResult.rows[0].count), data: dataResult.rows, page: parseInt(page), limit: parseInt(limit) });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // GET /api/influencers/:id
@@ -59,7 +59,7 @@ router.get('/:id', async (req, res) => {
     );
 
     res.json({ ...inf.rows[0], campaigns: campaigns.rows, payments: payments.rows });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // POST /api/influencers
@@ -77,7 +77,7 @@ router.post('/', async (req, res) => {
     await db.query(`INSERT INTO activity_log (user_id, entity_type, entity_id, action) VALUES ($1,'influencer',$2,'created')`,
       [req.user.id, result.rows[0].id]);
     res.status(201).json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // PUT /api/influencers/:id
@@ -97,7 +97,7 @@ router.put('/:id', async (req, res) => {
     await db.query(`INSERT INTO activity_log (user_id, entity_type, entity_id, action, changes) VALUES ($1,'influencer',$2,'updated',$3)`,
       [req.user.id, req.params.id, JSON.stringify(f)]);
     res.json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // DELETE /api/influencers/:id
@@ -105,7 +105,7 @@ router.delete('/:id', async (req, res) => {
   try {
     await db.query('DELETE FROM influencers WHERE id=$1', [req.params.id]);
     res.json({ success: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // GET /api/influencers/meta/domains
@@ -189,7 +189,7 @@ router.post('/:id/refresh-stats', async (req, res) => {
     );
 
     res.json({ updated: true, followers: subscribers, avg_views: avgViews, video_count: videoCount });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 module.exports = router;

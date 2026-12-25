@@ -106,7 +106,7 @@ router.get('/:id/brief', async (req, res) => {
     res.set('Content-Type', brief.brief_mimetype || 'application/octet-stream');
     res.set('Content-Disposition', `inline; filename="${brief.brief_filename || 'brief'}"`);
     res.send(brief.brief_file);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // GET /api/campaigns
@@ -129,7 +129,7 @@ router.get('/', async (req, res) => {
       params
     );
     res.json(result.rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // GET /api/campaigns/:id — full detail with influencers
@@ -165,7 +165,7 @@ router.get('/:id', async (req, res) => {
 
     delete camp.rows[0].brief_file;
     res.json({ ...camp.rows[0], influencers: influencers.rows, payments: payments.rows, payment_terms: paymentTerms.rows });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // POST /api/campaigns
@@ -183,7 +183,7 @@ router.post('/', async (req, res) => {
        f.start_date||null, f.end_date||null, status, intOrNull(f.goal_reach), intOrNull(f.goal_eng_rate), f.notes, req.user.id]
     );
     res.status(201).json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // PATCH /api/campaigns/:id/status — only modify lifecycle; preserve financial and briefing fields.
@@ -235,7 +235,7 @@ router.put('/:id', async (req, res) => {
        intOrNull(f.goal_reach), intOrNull(f.goal_eng_rate), intOrNull(f.actual_reach), intOrNull(f.actual_eng_rate), f.notes, req.params.id]
     );
     res.json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // POST /api/campaigns/:id/influencers — add influencer to campaign
@@ -343,7 +343,7 @@ router.put('/:id/influencers/:ciId', async (req, res) => {
     );
     if (!result.rows.length) return res.status(404).json({ error: 'Assignment not found.' });
     res.json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // POST /api/campaigns/:id/payment-terms — add a payment tranche
@@ -356,7 +356,7 @@ router.post('/:id/payment-terms', async (req, res) => {
       [req.params.id, f.package_name, f.term_label, f.percentage||0, f.due_date, f.amount||0, f.gst||0, f.due_amount||0, f.status||'pending']
     );
     res.status(201).json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // PUT /api/campaigns/:id/payment-terms/:termId
@@ -370,7 +370,7 @@ router.put('/:id/payment-terms/:termId', async (req, res) => {
       [f.package_name, f.term_label, f.percentage||0, f.due_date, f.amount||0, f.gst||0, f.due_amount||0, f.status||'pending', req.params.termId, req.params.id]
     );
     res.json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // POST /api/campaigns/:id/payment-terms/:termId/invoice — upload client invoice PDF
@@ -383,7 +383,7 @@ router.post('/:id/payment-terms/:termId/invoice', upload.single('invoice'), asyn
       [req.file.buffer, req.file.originalname, req.params.termId, req.params.id]
     );
     res.json({ success: true, filename: req.file.originalname });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // GET /api/campaigns/:id/payment-terms/:termId/invoice — download client invoice PDF
@@ -404,7 +404,7 @@ router.delete('/:id/payment-terms/:termId', async (req, res) => {
   try {
     await db.query('DELETE FROM campaign_payment_terms WHERE id=$1 AND campaign_id=$2', [req.params.termId, req.params.id]);
     res.json({ success: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // Campaign deletion: preview and transaction use the same live-data checks.

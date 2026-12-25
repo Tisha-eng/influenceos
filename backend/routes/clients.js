@@ -13,7 +13,7 @@ router.get('/', async (req, res) => {
        GROUP BY c.id ORDER BY c.name`
     );
     res.json(result.rows);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 router.get('/:id', async (req, res) => {
@@ -21,7 +21,7 @@ router.get('/:id', async (req, res) => {
     const client = await db.query('SELECT * FROM clients WHERE id=$1', [req.params.id]);
     const campaigns = await db.query('SELECT * FROM campaigns WHERE client_id=$1 ORDER BY created_at DESC', [req.params.id]);
     res.json({ ...client.rows[0], campaigns: campaigns.rows });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 router.post('/', async (req, res) => {
@@ -32,7 +32,7 @@ router.post('/', async (req, res) => {
       [name, industry, contact_name, contact_email, contact_phone, notes]
     );
     res.status(201).json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 router.put('/:id', async (req, res) => {
@@ -43,14 +43,14 @@ router.put('/:id', async (req, res) => {
       [name, industry, contact_name, contact_email, contact_phone, notes, req.params.id]
     );
     res.json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 router.delete('/:id', async (req, res) => {
   try {
     await db.query('DELETE FROM clients WHERE id=$1', [req.params.id]);
     res.json({ success: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 module.exports = router;

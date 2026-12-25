@@ -1,3 +1,4 @@
+class ImportValidationError extends Error {}
 const XLSX = require('xlsx');
 const clean = v => String(v ?? '').trim();
 const key = v => clean(v).toLowerCase().replace(/[\s_.-]+/g, '');
@@ -23,7 +24,7 @@ const linkHeaders = new Set(['smlink','profilelink','platformlink','socialmedial
 function readRows(sheet) {
   if (!sheet?.['!ref']) return [];
   const range = XLSX.utils.decode_range(sheet['!ref']);
-  if (range.e.c > 255 || range.e.r > 50000) throw Error('Limit sheets to 256 columns and 50,000 rows.');
+  if (range.e.c > 255 || range.e.r > 50000) throw new ImportValidationError('Limit sheets to 256 columns and 50,000 rows.');
   const cell = (r,c) => r<0 || c<0 ? undefined : sheet[XLSX.utils.encode_cell({r,c})];
   const rows = [];
   let groups = [];
@@ -78,14 +79,14 @@ function readRows(sheet) {
 function dateValue(value, date1904) {
   if (typeof value === 'number') {
     const d = XLSX.SSF.parse_date_code(value, { date1904 });
-    if (!d) throw Error('Invalid Live Date');
+    if (!d) throw new ImportValidationError('Invalid Live Date');
     value = [d.y, String(d.m).padStart(2,'0'), String(d.d).padStart(2,'0')].join('-');
   }
   const match = clean(value).match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
   const iso = match ? [match[3],match[2].padStart(2,'0'),match[1].padStart(2,'0')].join('-') : clean(value);
   const date = new Date(iso);
   if (!/^\d{4}-\d\d-\d\d$/.test(iso) || !Number.isFinite(+date) || date.toISOString().slice(0,10)!==iso)
-    throw Error('Use DD/MM/YYYY or YYYY-MM-DD for Live Date');
+    throw new ImportValidationError('Use DD/MM/YYYY or YYYY-MM-DD for Live Date');
   return iso;
 }
 
@@ -100,15 +101,15 @@ function parseRow(row, date1904=false) {
     if (!value || /^(?:-|—|n\/a)$/i.test(value)) return '';
     if (names[0]==='SM Link') value=profileUrl(value,declared);
     if (/^(www\.|instagram\.com\/|youtube\.com\/|linkedin\.com\/)/i.test(value)) value='https://'+value;
-    if (!/^https?:\/\/[^\s]+$/i.test(value) || !URL.canParse(value) || value.length>500) throw Error('Invalid '+names[0]);
+    if (!/^https?:\/\/[^\s]+$/i.test(value) || !URL.canParse(value) || value.length>500) throw new ImportValidationError('Invalid '+names[0]);
     return value;
   };
   const link = url('SM Link','Platform Link','Profile Link','Social Media Link','Instagram Link','Handle');
   const host = link && new URL(link).hostname.split('.').slice(-2).join('.');
   const inferred = {'youtube.com':'YT','youtu.be':'YT','instagram.com':'Instagram','linkedin.com':'LinkedIn'}[host];
   const platform = raw ? platforms.get(key(raw)) : inferred;
-  if (raw && !platform || inferred && inferred!==platform) throw Error('Check Platform and SM Link');
-  if (!name && !link) throw Error('Name or SM Link required');
+  if (raw && !platform || inferred && inferred!==platform) throw new ImportValidationError('Check Platform and SM Link');
+  if (!name && !link) throw new ImportValidationError('Name or SM Link required');
   const fields = {};
   const add = (k,v) => { if (clean(v)) fields[k]=v; };
   add('genre',clean(get('Genre')));
@@ -121,7 +122,7 @@ function parseRow(row, date1904=false) {
   const status = get('Status','Assignment Status');
   if (status) {
     fields.status=normalizeAssignmentStatus(status);
-    if (!fields.status) throw Error('Unknown Status');
+    if (!fields.status) throw new ImportValidationError('Unknown Status');
   }
   let type=clean(get('Deliverables','Deliverable'));
   const suffix=type.match(/^(.+?)\s*[×x*]\s*(\d+)$/i);
@@ -133,11 +134,11 @@ function parseRow(row, date1904=false) {
   for (const [field,v,min] of [['deliverable_count',count,1],['agreed_rate',rate,0]]) {
     if (v===undefined) continue;
     const number=Number(clean(v).replace(/[₹,\s]/g,''));
-    if (!Number.isInteger(number) || number<min || number>2147483647) throw Error('Invalid '+field);
+    if (!Number.isInteger(number) || number<min || number>2147483647) throw new ImportValidationError('Invalid '+field);
     fields[field]=number;
   }
   if (inferred==='Instagram' && /^\/(reel|reels|p|stories|tv)\//i.test(new URL(link).pathname))
-    throw Error('Use the creator profile instead of a post or reel');
+    throw new ImportValidationError('Use the creator profile instead of a post or reel');
   const audience = clean(get('Followers')).replace(/,/g,'').match(/^([\d.]+)\s*([km]?)$/i);
   const followers = audience ? Math.round(Number(audience[1]) * ({ k:1000, m:1000000 }[audience[2].toLowerCase()] || 1)) : 0;
   return { name, platform, link, fields, ...(followers && followers<=2147483647 ? {followers} : {}) };
@@ -146,12 +147,12 @@ function parseRow(row, date1904=false) {
 function resolveProfile(people,{name,platform,link}) {
   const linked=link ? people.filter(p=>profileKey(p.platform_link,p.platform)===profileKey(link)) : [];
   const matches=linked.length ? linked : people.filter(p=>name && nameKey(p.name)===nameKey(name) && (!platform || platformKey(p.platform)===platform));
-  if (matches.length>1) throw Error('Multiple matches — supply a unique SM Link');
+  if (matches.length>1) throw new ImportValidationError('Multiple matches — supply a unique SM Link');
   let person=matches[0];
   if (person && ((platform && person.platform && platformKey(person.platform)!==platform) || (link && person.platform_link && profileKey(person.platform_link,person.platform)!==profileKey(link))))
-    throw Error('Profile conflicts with SM Link or Platform');
+    throw new ImportValidationError('Profile conflicts with SM Link or Platform');
   if (!person) {
-    if (!name || !platform || !link) throw Error('New profile needs Name, Platform and SM Link');
+    if (!name || !platform || !link) throw new ImportValidationError('New profile needs Name, Platform and SM Link');
   }
   return person;
 }
@@ -169,7 +170,7 @@ function previewRows(people,rows,date1904,assigned=new Set()) {
       seen.set(identity,row.source);
       return {...entry,status:person ? (assigned.has(person.id)?'update':'match') : 'new',
         profileId:person?.id || null, savedName:person?.name, savedLink:person?.platform_link};
-    } catch(error) { return {...entry,status:'review',message:error.message}; }
+    } catch(error) { return {...entry,status:'review',message:error instanceof ImportValidationError ? error.message : 'Unable to validate row. Check the spreadsheet fields.'}; }
   });
 }
 
@@ -184,12 +185,12 @@ async function importRows(client,campaign,rows,date1904,approved=new Map()) {
       const {name,platform,link,fields,followers}=parsed;
       let person=resolveProfile(people,parsed);
       if (approved.has(row.source) && approved.get(row.source)!==(person?.id || null))
-        throw Error('Match changed. Preview again.');
+        throw new ImportValidationError('Match changed. Preview again.');
       if (!person) {
-        if (approved.get(row.source)!==null) throw Error('Profile creation was not selected');
+        if (approved.get(row.source)!==null) throw new ImportValidationError('Profile creation was not selected');
         person=(await client.query('INSERT INTO influencers (name,platform,platform_link,followers) VALUES ($1,$2,$3,$4) RETURNING id,name,platform,platform_link',[name,platform,link,followers||0])).rows[0];
       }
-      if (seen.has(person.id)) throw Error('Duplicate in spreadsheet');
+      if (seen.has(person.id)) throw new ImportValidationError('Duplicate in spreadsheet');
       if ((!person.platform_link && link) || (!person.platform && platform)) {
         person=(await client.query("UPDATE influencers SET platform_link=COALESCE(NULLIF(platform_link,''),$2), platform=COALESCE(platform,$3) WHERE id=$1 RETURNING id,name,platform,platform_link",[person.id,link||null,platform||null])).rows[0];
       }
@@ -208,7 +209,7 @@ async function importRows(client,campaign,rows,date1904,approved=new Map()) {
       await client.query('ROLLBACK TO SAVEPOINT import_row');
       if (error.code && !/^(22|23)/.test(error.code)) throw error;
       result.skipped++;
-      result.errors.push({row:row.__rowNum__+1,message:error.code?'Check field sizes and values':error.message});
+      result.errors.push({row:row.__rowNum__+1,message:error instanceof ImportValidationError ? error.message : 'Check field sizes and values'});
     }
     await client.query('RELEASE SAVEPOINT import_row');
   }
