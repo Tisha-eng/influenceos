@@ -15,7 +15,7 @@ const pool = new Pool({
   connectionTimeoutMillis: 5000,
 });
 
-pool.on('error', (err) => console.error('Unexpected DB client error', err));
+pool.on('error', (err) => console.error('Unexpected DB client error'));
 
 module.exports = {
   query: (text, params) => pool.query(text, params),

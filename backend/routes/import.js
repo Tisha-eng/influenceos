@@ -226,7 +226,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     });
 
     res.json({ total_rows: raw.length, mapped_headers: mappedHeaders, unmapped_headers: unmapped, preview });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 // POST /api/import/influencers — actually import
@@ -306,7 +306,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
           inserted++;
         }
       } catch (rowErr) {
-        errors.push({ row: i + 2, error: rowErr.message });
+        errors.push({ row: i + 2, error: 'Unable to import this row. Check field sizes and values.' });
       }
     }
 
@@ -314,7 +314,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
       [req.user.id, JSON.stringify({ inserted, updated, errors: errors.length })]);
 
     res.json({ inserted, updated, errors, total: raw.length });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
 module.exports = router;
