@@ -28,7 +28,7 @@ router.get('/', async (req, res) => {
 
     const countResult = await db.query(`SELECT COUNT(*) FROM influencers ${where}`, params);
     const dataResult = await db.query(
-      `SELECT * FROM influencers ${where} ORDER BY ${sortCol} ${sortDir} LIMIT $${p} OFFSET $${p+1}`,
+      `SELECT * FROM influencers ${where} ORDER BY ${sortCol} ${sortDir}${sortCol === 'rate' ? ' NULLS LAST' : ''} LIMIT $${p} OFFSET $${p+1}`,
       [...params, parseInt(limit), offset]
     );
 

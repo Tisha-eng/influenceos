@@ -121,21 +121,6 @@ function extractFromNotes(notes) {
   // Strip phone digits so they don't pollute rate/follower extraction
   const sNoPhone = phoneMatch ? s.replace(phoneMatch[0], '') : s;
 
-  // --- Rate / price ---
-  // First try to find an explicitly labelled amount (₹, INR, cost, rate, price)
-  const explicitRate = sNoPhone.match(/(?:₹|rs\.?\s*|inr\s*|rate[:\s]+|cost[:\s]+|price[:\s]+)([\d,]+\.?\d*\s*[KkMm]?)/i);
-  if (explicitRate) {
-    const n = parseNum(explicitRate[1]);
-    if (n >= 100) extracted.rate = n;
-  }
-  // Fallback: any K/M-suffixed number, or bare 4-7 digit number (rates; phone already stripped)
-  if (!extracted.rate) {
-    const allNums = [...sNoPhone.matchAll(/([\d,]+\.?\d*\s*[KkMm])/gi)].map(m => parseNum(m[1]));
-    const plainNums = [...sNoPhone.matchAll(/\b(\d{4,7})\b/g)].map(m => parseNum(m[1]));
-    const candidate = [...allNums, ...plainNums].find(n => n >= 1000);
-    if (candidate) extracted.rate = candidate;
-  }
-
   // --- Deliverables ---
   const deliverablePattern = /\d+\s*(?:insta\s*)?(?:reel|story|stories|post|short|video|yt\s*(?:long\s*)?video|yt\s*short|youtube\s*video)s?(?:\s*\+\s*\d*\s*(?:reel|story|stories|post|short|video|yt\s*short)s?)*/gi;
   const delivMatch = s.match(deliverablePattern);
@@ -156,7 +141,6 @@ function fillInferred(f) {
   // Extract structured data buried in the notes field
   if (f.notes) {
     const fromNotes = extractFromNotes(f.notes);
-    if (!f.rate && fromNotes.rate) f.rate = fromNotes.rate;
     if (!f.deliverables && fromNotes.deliverables) f.deliverables = fromNotes.deliverables;
     if (!f.phone_number && fromNotes.phone_number) f.phone_number = fromNotes.phone_number;
     if (!f.platform && fromNotes.platform) f.platform = fromNotes.platform;
@@ -191,79 +175,149 @@ function normalizeCategory(v) {
   return null;
 }
 
+// A master rate is an explicit positive INR amount, not a guessed metric or year.
+// Do not use the permissive followers/views parser for commercial values.
+function parseRate(v) {
+  if (typeof v !== 'string' && typeof v !== 'number') return null;
+  const source = String(v).trim().replace(/^(?:₹|INR\s*|Rs\.?\s*)/i, '').trim();
+  // Accept Indian and western comma grouping, decimals with K/M suffixes.
+  const match = source.match(/^((?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?)\s*([KM])?$/i);
+  if (!match) return null;
+  const amount = Number(match[1].replace(/,/g, '')) * ({ K: 1000, M: 1000000 }[match[2]?.toUpperCase()] || 1);
+  return Number.isSafeInteger(amount) && amount > 0 && amount <= 2147483647 ? amount : null;
+}
+
+// Notes may have many meanings. A currency/price-labelled number is only a
+// suggestion for review, never a database value.
+function noteSuggestion(v) {
+  const match = String(v || '').match(/(?:₹|\b(?:rs\.?|inr|rate|cost|price)\s*[:=]?\s*)([\d,]+(?:\.\d+)?(?:\s*[KM]\b)?)/i);
+  return match ? parseRate(match[1]) : null;
+}
+
+const SENSITIVE_FIELDS = new Set(['rate', 'platform_link']);
+function prepareRows(raw, choices = {}) {
+  const candidates = Object.create(null), mapped = Object.create(null);
+  const unmapped = [], collisions = [], skipped = [];
+  for (const h of Object.keys(raw[0])) {
+    const norm = normalizeHeader(h);
+    const exact = Object.hasOwn(COL_MAP, norm) ? COL_MAP[norm] : undefined;
+    // Rate-like fuzzy matches (e.g. engagement rate) are not valid rate columns.
+    // SheetJS suffixes duplicate column labels with _1, _2 etc.
+    const plain = norm.replace(/_\d+$/, '');
+    const duplicateAlias = Object.hasOwn(COL_MAP, plain) ? COL_MAP[plain] : undefined;
+    const field = exact || duplicateAlias || fuzzyMapHeader(norm);
+    if (!field || (field === 'rate' && exact !== 'rate' && duplicateAlias !== 'rate')) { unmapped.push(h); continue; }
+    (candidates[field] ||= []).push(h);
+  }
+  for (const [field, headers] of Object.entries(candidates)) {
+    if (SENSITIVE_FIELDS.has(field) && headers.length > 1) {
+      const choice = Object.hasOwn(choices, field) ? choices[field] : undefined;
+      const resolved = choice === null || headers.includes(choice);
+      const examples = Object.fromEntries(headers.map(h => [h, raw.slice(0, 5).map(row => String(row[h] ?? '').trim().slice(0, 100)).filter(Boolean).slice(0, 3)]));
+      collisions.push({ field, headers, resolved, examples, selected: resolved ? choice : undefined });
+      for (const h of headers) {
+        if (resolved && choice === h) mapped[h] = field;
+        else skipped.push(h);
+      }
+    } else {
+      // Preserve prior mapping behavior for unrelated fields.
+      for (const h of headers) mapped[h] = field;
+    }
+  }
+  const issues = [], issueCounts = {};
+  function issue(row, code, message) {
+    issueCounts[code] = (issueCounts[code] || 0) + 1;
+    if (issues.length < 100) issues.push({ row, code, message });
+  }
+  const rows = raw.map((row, i) => {
+    const f = {};
+    const number = row.__rowNum__ !== undefined ? row.__rowNum__ + 1 : i + 2;
+    for (const [k, v] of Object.entries(row)) {
+      const field = mapped[k];
+      if (!field) continue;
+      if (field === 'rate') {
+        const amount = parseRate(v);
+        if (amount !== null) f.rate = amount;
+        else issue(number, 'rate_skipped', 'Explicit rate is blank, zero or invalid; existing rate will be preserved.');
+      } else if (field === 'platform_link') {
+        const link = String(v ?? '').trim();
+        if (!link) {
+          issue(number, 'profile_link_skipped', 'Profile link is blank; existing profile link will be preserved.');
+        } else {
+          try {
+            const url = new URL(link);
+            if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.includes('.') || url.username || url.password || /\s/.test(link) || link.length > 500) throw Error('invalid');
+            f.platform_link = link;
+          } catch {
+            issue(number, 'profile_link_skipped', 'Profile link is invalid; enter an absolute HTTP(S) URL. Existing profile link will be preserved.');
+          }
+        }
+      } else if (['followers', 'avg_views'].includes(field)) f[field] = parseNum(v);
+      else if (field === 'platform') f.platform = normalizePlatform(v);
+      else if (field === 'category') f.category = normalizeCategory(v);
+      else f[field] = v;
+    }
+    if (!f.name) issue(number, 'missing_name', 'Missing name; row will be skipped.');
+    if (f.rate === undefined && f.notes && /\d/.test(String(f.notes))) {
+      const amount = noteSuggestion(f.notes);
+      issue(number, 'notes_rate_not_imported', amount !== null
+        ? 'Notes price suggestion ₹' + amount + ' (not imported; confirm separately).'
+        : 'Numbers in Notes are not imported as rates.');
+    }
+    return fillInferred(f);
+  });
+  return { rows, mapped_headers: mapped, unmapped_headers: unmapped, collisions,
+    skipped_headers: skipped, issues, issue_counts: issueCounts };
+}
+
+function readChoices(req) {
+  if (req.body?.mapping === undefined) return {};
+  try {
+    const choices = JSON.parse(req.body.mapping);
+    if (!choices || typeof choices !== 'object' || Array.isArray(choices) ||
+       Object.entries(choices).some(([key, value]) => !SENSITIVE_FIELDS.has(key) ||
+         (value !== null && typeof value !== 'string'))) return null;
+    return choices;
+  } catch { return null; }
+}
+
+function readRows(req) {
+  const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
+  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+}
+
 // POST /api/import/preview — returns parsed rows without saving
 router.post('/preview', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    const raw = XLSX.utils.sheet_to_json(ws, { defval: '' });
+    const raw = readRows(req);
     if (!raw.length) return res.status(400).json({ error: 'Spreadsheet is empty' });
-
-    // Map headers
-    const headers = Object.keys(raw[0]);
-    const mappedHeaders = {};
-    const unmapped = [];
-    headers.forEach(h => {
-      const norm = normalizeHeader(h);
-      const dbField = COL_MAP[norm] || fuzzyMapHeader(norm);
-      if (dbField) mappedHeaders[h] = dbField;
-      else unmapped.push(h);
-    });
-
-    // Preview first 5 rows (apply same normalizations as actual import)
-    const preview = raw.slice(0, 5).map(row => {
-      const mapped = {};
-      Object.entries(row).forEach(([k, v]) => {
-        const dbField = mappedHeaders[k];
-        if (!dbField) return;
-        if (['followers', 'avg_views', 'rate'].includes(dbField)) mapped[dbField] = parseNum(v);
-        else if (dbField === 'platform') mapped[dbField] = normalizePlatform(v);
-        else if (dbField === 'category') mapped[dbField] = normalizeCategory(v);
-        else mapped[dbField] = v;
-      });
-      return fillInferred(mapped);
-    });
-
-    res.json({ total_rows: raw.length, mapped_headers: mappedHeaders, unmapped_headers: unmapped, preview });
+    const choices = readChoices(req);
+    if (!choices) return res.status(400).json({ error: 'Invalid column selection' });
+    const { rows, ...mapping } = prepareRows(raw, choices);
+    res.json({ total_rows: raw.length, ...mapping, preview: rows.slice(0, 5) });
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
-// POST /api/import/influencers — actually import
+// POST /api/import/influencers — actually import using the same mapping and validation
 router.post('/influencers', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    const raw = XLSX.utils.sheet_to_json(ws, { defval: '' });
-
-    const headers = Object.keys(raw[0]);
-    const mappedHeaders = {};
-    headers.forEach(h => {
-      const norm = normalizeHeader(h);
-      const dbField = COL_MAP[norm] || fuzzyMapHeader(norm);
-      if (dbField) mappedHeaders[h] = dbField;
-    });
+    const raw = readRows(req);
+    if (!raw.length) return res.status(400).json({ error: 'Spreadsheet is empty' });
+    const choices = readChoices(req);
+    if (!choices) return res.status(400).json({ error: 'Invalid column selection' });
+    const prepared = prepareRows(raw, choices);
+    if (prepared.collisions.some(c => !c.resolved))
+      return res.status(400).json({ error: 'Choose or skip each conflicting rate and profile-link column in preview before importing.' });
 
     let inserted = 0, updated = 0, errors = [];
 
     for (let i = 0; i < raw.length; i++) {
-      const row = raw[i];
-      const f = {};
-      Object.entries(row).forEach(([k, v]) => {
-        const dbField = mappedHeaders[k];
-        if (dbField) f[dbField] = v;
-      });
-
+      const f = prepared.rows[i];
       if (!f.name) { errors.push({ row: i + 2, error: 'Missing name' }); continue; }
 
       try {
-        const numFields = ['followers', 'avg_views', 'rate'];
-        numFields.forEach(field => { if (f[field] !== undefined) f[field] = parseNum(f[field]); });
-        if (f.platform !== undefined) f.platform = normalizePlatform(f.platform);
-        if (f.category !== undefined) f.category = normalizeCategory(f.category);
-        fillInferred(f);
-
         // Upsert by (name, platform) — an influencer can have one row per platform.
         // Match on IS NOT DISTINCT FROM so NULL platform matches NULL correctly.
         const existing = await db.query(
@@ -300,7 +354,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
               avg_views, rate, deliverables, phone_number, manager_phone, language, notes)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
             [f.name, f.category||null, f.domain||null, f.platform||null, f.platform_link||null,
-             f.followers||0, f.region||null, f.avg_views||0, f.rate||0, f.deliverables||null,
+             f.followers||0, f.region||null, f.avg_views||0, f.rate ?? null, f.deliverables||null,
              f.phone_number||null, f.manager_phone||null, f.language||null, f.notes||null]
           );
           inserted++;
@@ -313,7 +367,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
     await db.query(`INSERT INTO activity_log (user_id, entity_type, action, changes) VALUES ($1,'influencer','imported',$2)`,
       [req.user.id, JSON.stringify({ inserted, updated, errors: errors.length })]);
 
-    res.json({ inserted, updated, errors, total: raw.length });
+    res.json({ inserted, updated, errors, total: raw.length, issues: prepared.issues, issue_counts: prepared.issue_counts, skipped_headers: prepared.skipped_headers });
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
