@@ -1,19 +1,22 @@
 import { useState, useRef } from 'react';
 import { importApi } from '../lib/api';
-import { PageHeader, Card, Btn, Badge } from '../components/ui';
-import { Upload, FileSpreadsheet, CheckCircle, AlertCircle, ArrowRight } from 'lucide-react';
+import { PageHeader, Card, Btn } from '../components/ui';
+import { Upload, FileSpreadsheet, CheckCircle, ArrowRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function ImportPage() {
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [result, setResult] = useState(null);
+  const [mapping, setMapping] = useState({});
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState(1); // 1: upload, 2: preview, 3: done
   const inputRef = useRef();
 
   const handleFile = async (f) => {
+    if (loading) return;
     setFile(f);
+    setMapping({});
     setLoading(true);
     try {
       const data = await importApi.preview(f);
@@ -26,10 +29,24 @@ export default function ImportPage() {
     }
   };
 
+  const chooseColumn = async (field, option) => {
+    const next = { ...mapping };
+    if (option === 'unresolved') delete next[field];
+    else next[field] = option === 'skip' ? null : JSON.parse(option);
+    setLoading(true);
+    try {
+      const data = await importApi.preview(file, next);
+      setPreview(data);
+      setMapping(next);
+    } catch (e) {
+      toast.error(typeof e === 'string' ? e : 'Failed to refresh preview');
+    } finally { setLoading(false); }
+  };
+
   const handleImport = async () => {
     setLoading(true);
     try {
-      const data = await importApi.importInfluencers(file);
+      const data = await importApi.importInfluencers(file, mapping);
       setResult(data);
       setStep(3);
       toast.success(`Imported ${data.inserted} new, updated ${data.updated}`);
@@ -40,8 +57,10 @@ export default function ImportPage() {
     }
   };
 
-  const reset = () => { setFile(null); setPreview(null); setResult(null); setStep(1); };
+  const reset = () => { setFile(null); setMapping({}); setPreview(null); setResult(null); setStep(1); };
 
+  const previewKeys = [...new Set((preview?.preview || []).flatMap(row => Object.keys(row)))];
+  const hasUnresolved = preview?.collisions?.some(c => !c.resolved);
   return (
     <div>
       <PageHeader title="Import Influencer Data" subtitle="Upload your existing spreadsheets to populate the database" />
@@ -85,7 +104,7 @@ export default function ImportPage() {
                 <span key={c} style={{ fontSize: 11, padding: '3px 8px', background: '#f3f4f6', borderRadius: 4, color: '#555' }}>{c}</span>
               ))}
             </div>
-            <div style={{ fontSize: 12, color: '#aaa', marginTop: 10 }}>Column names are flexible — all variants shown above (separated by ·) are automatically recognised. New influencers are inserted; existing ones (matched by name + platform) are updated. One row per platform per influencer.</div>
+            <div style={{ fontSize: 12, color: '#aaa', marginTop: 10 }}>Column names are flexible — all variants shown above (separated by ·) are automatically recognised. New influencers are inserted; existing ones (matched by name + platform) are updated. One row per platform per influencer. Explicit positive rates only; prices in Notes are review suggestions, not imported rates.</div>
           </div>
         </Card>
       )}
@@ -121,13 +140,40 @@ export default function ImportPage() {
             </div>
           </Card>
 
+          {preview.collisions?.length > 0 && <Card>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Choose conflicting source columns</div>
+            <div style={{ fontSize: 12, color: '#777', marginBottom: 12 }}>Choose one source or skip the field to preserve existing values. Other columns for that field will not be imported.</div>
+            {preview.collisions.map(c => <label key={c.field} style={{ display: 'block', fontSize: 12, marginBottom: 10 }}>
+              <span style={{ fontWeight: 500, marginRight: 8 }}>{c.field === 'platform_link' ? 'Profile link' : 'Roster rate (₹)'}</span>
+              <select aria-label={c.field === 'platform_link' ? 'Profile link source' : 'Rate source'} disabled={loading}
+                style={{ maxWidth: '100%', fontSize: 12, padding: '5px 8px' }}
+                value={c.resolved ? (c.selected === null ? 'skip' : JSON.stringify(c.selected)) : 'unresolved'}
+                onChange={e => chooseColumn(c.field, e.target.value)}>
+                <option value="unresolved">Choose column…</option>
+                <option value="skip">Skip field (preserve existing)</option>
+                {c.headers.map(h => <option key={h} value={JSON.stringify(h)}>{h}</option>)}
+              </select>
+              <div style={{ color: '#888', fontSize: 11, lineHeight: 1.5, marginTop: 4, overflowWrap: 'anywhere' }}>
+                {c.headers.map(h => <div key={h}>{h}: {c.examples?.[h]?.join(' · ') || 'No nonblank sample values'}</div>)}
+              </div>
+            </label>)}
+          </Card>}
+          {!!preview.skipped_headers?.length && <div style={{ fontSize: 12, color: '#888' }}>Not imported: {preview.skipped_headers.join(', ')}</div>}
+          {preview.issues?.length > 0 && <Card>
+            <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 6 }}>Full-file validation ({preview.total_rows} rows)</div>
+            <div style={{ fontSize: 12, color: '#777', marginBottom: 8 }}>{Object.values(preview.issue_counts || {}).reduce((sum, n) => sum + n, 0)} notices across the entire file. Up to 100 examples below.</div>
+            <div style={{ maxHeight: 180, overflow: 'auto', fontSize: 12, color: '#92400e' }}>
+              {preview.issues.map((issue, i) => <div key={i}>Row {issue.row}: {issue.message}</div>)}
+            </div>
+          </Card>}
+
           <Card>
             <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 12 }}>Preview (first 5 rows)</div>
             <div style={{ overflow: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead>
                   <tr style={{ background: '#fafaf9' }}>
-                    {preview.preview[0] && Object.keys(preview.preview[0]).map(k => (
+                    {previewKeys.map(k => (
                       <th key={k} style={{ padding: '7px 10px', textAlign: 'left', color: '#888', borderBottom: '1px solid #e8e8e6', fontWeight: 500, whiteSpace: 'nowrap' }}>{k}</th>
                     ))}
                   </tr>
@@ -135,8 +181,8 @@ export default function ImportPage() {
                 <tbody>
                   {preview.preview.map((row, i) => (
                     <tr key={i} style={{ borderBottom: '1px solid #f3f3f1' }}>
-                      {Object.values(row).map((v, j) => (
-                        <td key={j} style={{ padding: '7px 10px', color: '#444' }}>{v || <span style={{ color: '#ddd' }}>—</span>}</td>
+                      {previewKeys.map((k, j) => (
+                        <td key={j} style={{ padding: '7px 10px', color: '#444' }}>{row[k] || <span style={{ color: '#ddd' }}>—</span>}</td>
                       ))}
                     </tr>
                   ))}
@@ -146,8 +192,8 @@ export default function ImportPage() {
           </Card>
 
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-            <Btn onClick={reset}>Start over</Btn>
-            <Btn variant="primary" onClick={handleImport} disabled={loading}>
+            <Btn onClick={reset} disabled={loading}>Start over</Btn>
+            <Btn variant="primary" onClick={handleImport} disabled={loading || hasUnresolved}>
               {loading ? 'Importing…' : `Import ${preview.total_rows} rows`}
             </Btn>
           </div>
@@ -171,6 +217,11 @@ export default function ImportPage() {
               ))}
             </div>
           )}
+          {!!result.issues?.length && <div style={{ textAlign: 'left', fontSize: 12, color: '#92400e', marginBottom: 16 }}>
+            <div style={{ fontWeight: 500 }}>Validation notices ({Object.values(result.issue_counts || {}).reduce((sum, n) => sum + n, 0)})</div>
+            <div style={{ maxHeight: 160, overflow: 'auto' }}>{result.issues.map((issue, i) => <div key={i}>Row {issue.row}: {issue.message}</div>)}</div>
+          </div>}
+          {!!result.skipped_headers?.length && <div style={{ fontSize: 12, marginBottom: 14, color: '#777' }}>Columns not imported: {result.skipped_headers.join(', ')}</div>}
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
             <Btn onClick={reset}>Import Another File</Btn>
             <Btn variant="primary" onClick={() => window.location.href = '/influencers'}>View Influencers →</Btn>

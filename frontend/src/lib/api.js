@@ -79,8 +79,8 @@ export const payments = {
 };
 export const dashboard = { get: () => api.get('/dashboard') };
 export const importApi = {
-  preview: (file) => { const fd = new FormData(); fd.append('file', file); return api.post('/import/preview', fd); },
-  importInfluencers: (file) => { const fd = new FormData(); fd.append('file', file); return api.post('/import/influencers', fd); },
+  preview: (file, mapping = {}) => { const fd = new FormData(); fd.append('file', file); fd.append('mapping', JSON.stringify(mapping)); return api.post('/import/preview', fd); },
+  importInfluencers: (file, mapping = {}) => { const fd = new FormData(); fd.append('file', file); fd.append('mapping', JSON.stringify(mapping)); return api.post('/import/influencers', fd); },
 };
 
 export default api;
