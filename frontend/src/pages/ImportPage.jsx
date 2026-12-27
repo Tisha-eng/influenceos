@@ -46,7 +46,7 @@ export default function ImportPage() {
   const handleImport = async () => {
     setLoading(true);
     try {
-      const data = await importApi.importInfluencers(file, mapping);
+      const data = await importApi.importInfluencers(file, mapping, preview.preview_token);
       setResult(data);
       setStep(3);
       toast.success(`Imported ${data.inserted} new, updated ${data.updated}`);
@@ -61,6 +61,7 @@ export default function ImportPage() {
 
   const previewKeys = [...new Set((preview?.preview || []).flatMap(row => Object.keys(row)))];
   const hasUnresolved = preview?.collisions?.some(c => !c.resolved);
+  const eligible = (preview?.identity_summary?.new || 0) + (preview?.identity_summary?.update || 0);
   return (
     <div>
       <PageHeader title="Import Influencer Data" subtitle="Upload your existing spreadsheets to populate the database" />
@@ -104,7 +105,7 @@ export default function ImportPage() {
                 <span key={c} style={{ fontSize: 11, padding: '3px 8px', background: '#f3f4f6', borderRadius: 4, color: '#555' }}>{c}</span>
               ))}
             </div>
-            <div style={{ fontSize: 12, color: '#aaa', marginTop: 10 }}>Column names are flexible — all variants shown above (separated by ·) are automatically recognised. New influencers are inserted; existing ones (matched by name + platform) are updated. One row per platform per influencer. Explicit positive rates only; prices in Notes are review suggestions, not imported rates.</div>
+            <div style={{ fontSize: 12, color: '#aaa', marginTop: 10 }}>Column names are flexible — all variants shown above (separated by ·) are automatically recognised. Existing records are matched only by an unambiguous claimed creator profile and matching name. Rows with missing, invalid or conflicting profiles require manual review; names alone never update a record. Explicit positive rates only; prices in Notes are review suggestions, not imported rates.</div>
           </div>
         </Card>
       )}
@@ -117,6 +118,7 @@ export default function ImportPage() {
               <div>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{file.name}</div>
                 <div style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{preview.total_rows} rows found</div>
+                {preview.identity_summary && <div style={{ fontSize: 12, color: '#555', marginTop: 6 }}>{preview.identity_summary.new} new · {preview.identity_summary.update} matched · {preview.identity_summary.review} need review (will be skipped)</div>}
               </div>
             </div>
 
@@ -142,7 +144,7 @@ export default function ImportPage() {
 
           {preview.collisions?.length > 0 && <Card>
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Choose conflicting source columns</div>
-            <div style={{ fontSize: 12, color: '#777', marginBottom: 12 }}>Choose one source or skip the field to preserve existing values. Other columns for that field will not be imported.</div>
+            <div style={{ fontSize: 12, color: '#777', marginBottom: 12 }}>Choose one source. Skipping the rate preserves existing rates; skipping the profile link means those rows need identity review. Other columns for that field will not be imported.</div>
             {preview.collisions.map(c => <label key={c.field} style={{ display: 'block', fontSize: 12, marginBottom: 10 }}>
               <span style={{ fontWeight: 500, marginRight: 8 }}>{c.field === 'platform_link' ? 'Profile link' : 'Roster rate (₹)'}</span>
               <select aria-label={c.field === 'platform_link' ? 'Profile link source' : 'Rate source'} disabled={loading}
@@ -150,7 +152,7 @@ export default function ImportPage() {
                 value={c.resolved ? (c.selected === null ? 'skip' : JSON.stringify(c.selected)) : 'unresolved'}
                 onChange={e => chooseColumn(c.field, e.target.value)}>
                 <option value="unresolved">Choose column…</option>
-                <option value="skip">Skip field (preserve existing)</option>
+                <option value="skip">{c.field === 'platform_link' ? 'Skip profile field (rows need review)' : 'Skip rate field (preserve existing)'}</option>
                 {c.headers.map(h => <option key={h} value={JSON.stringify(h)}>{h}</option>)}
               </select>
               <div style={{ color: '#888', fontSize: 11, lineHeight: 1.5, marginTop: 4, overflowWrap: 'anywhere' }}>
@@ -193,8 +195,9 @@ export default function ImportPage() {
 
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
             <Btn onClick={reset} disabled={loading}>Start over</Btn>
-            <Btn variant="primary" onClick={handleImport} disabled={loading || hasUnresolved}>
-              {loading ? 'Importing…' : `Import ${preview.total_rows} rows`}
+            <Btn disabled={loading} onClick={async () => { setLoading(true); try { setPreview(await importApi.preview(file, mapping)); } catch (e) { toast.error(typeof e === 'string' ? e : 'Failed to refresh preview'); } finally { setLoading(false); } }}>Refresh preview</Btn>
+            <Btn variant="primary" onClick={handleImport} disabled={loading || hasUnresolved || !preview.preview_token || !eligible}>
+              {loading ? 'Importing…' : `Import ${eligible} eligible rows`}
             </Btn>
           </div>
         </div>
@@ -211,8 +214,8 @@ export default function ImportPage() {
           </div>
           {result.errors?.length > 0 && (
             <div style={{ background: '#fef3c7', border: '1px solid #fde68a', borderRadius: 8, padding: 14, marginBottom: 20, textAlign: 'left' }}>
-              <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 8, color: '#92400e' }}>Rows with issues:</div>
-              {result.errors.slice(0, 5).map((e, i) => (
+              <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 8, color: '#92400e' }}>Rows with issues (first 100):</div>
+              {result.errors.slice(0, 100).map((e, i) => (
                 <div key={i} style={{ fontSize: 12, color: '#92400e' }}>Row {e.row}: {e.error}</div>
               ))}
             </div>

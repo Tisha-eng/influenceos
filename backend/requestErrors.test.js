@@ -13,9 +13,14 @@ test('router errors and malformed bodies never return internal exception content
   const token = jwt.sign({id:'synthetic',role:'member'}, process.env.JWT_SECRET);
   const marker = 'SYNTHETIC_SECRET postgres://fixture:credential@invalid/db';
   const mockedDb = {query: async sql => {
-    if (sql.includes('INSERT INTO activity_log')) return {rows:[]};
+    if (sql.includes('INSERT INTO activity_log') || sql.startsWith('SELECT id,name,category,domain')) return {rows:[]};
     throw Error(marker);
   }};
+  mockedDb.getClient=async()=>({query:async sql=>{
+    if(sql.startsWith('INSERT INTO influencers'))throw Object.assign(Error(marker),{code:'22001'});
+    if(/^(BEGIN|LOCK TABLE|SAVEPOINT|ROLLBACK|RELEASE SAVEPOINT|COMMIT)/.test(sql))return {rows:[]};
+    return mockedDb.query(sql);
+  },release(){}});
   const originalLoad = Module._load;
   Module._load = function(name,parent,isMain) {
     if (name==='../db' && /\/routes\//.test(parent?.filename)) return mockedDb;
@@ -53,8 +58,10 @@ test('router errors and malformed bodies never return internal exception content
     assert.deepEqual(await noAuth.json(),{error:'No token provided'});
     // Master roster import uses a real multipart CSV; database failures on rows
     // must not surface raw driver error messages even in partial success.
-    const file=new FormData();
-    file.append('file',new Blob(['Name,Platform\nSynthetic,Instagram\n']),'fake.csv');
+    const makeFile=()=>{const form=new FormData();form.append('file',new Blob(['Name,Platform,SM Link\nSynthetic,Instagram,https://instagram.com/synthetic\n']),'fake.csv');return form;};
+    const preview=await fetch(origin+'/api/import/preview',{method:'POST',headers,body:makeFile()});
+    assert.equal(preview.status,200);
+    const file=makeFile();file.append('preview_token',(await preview.json()).preview_token);
     const imported=await fetch(origin+'/api/import/influencers',{method:'POST',headers,body:file});
     assert.equal(imported.status,200);
     assert.deepEqual((await imported.json()).errors,[{row:2,error:'Unable to import this row. Check field sizes and values.'}]);
