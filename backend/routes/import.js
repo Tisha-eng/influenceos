@@ -3,6 +3,8 @@ const multer = require('multer');
 const XLSX = require('xlsx');
 const db = require('../db');
 const auth = require('../middleware/auth');
+const { createHash } = require('node:crypto');
+const { classifyProfile, planRosterRows } = require('../creatorProfile');
 
 router.use(auth);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -89,16 +91,6 @@ function normalizePlatform(v) {
   return v.toString().trim(); // pass through unknown values
 }
 
-// Infer platform from a profile URL when no platform column is present
-function inferPlatformFromUrl(url) {
-  if (!url) return null;
-  const s = url.toString().toLowerCase();
-  if (s.includes('instagram.com')) return 'Instagram';
-  if (s.includes('youtube.com') || s.includes('youtu.be')) return 'YT';
-  if (s.includes('linkedin.com')) return 'LinkedIn';
-  return null;
-}
-
 // Derive category tier from follower count
 function categoryFromFollowers(followers) {
   if (!followers || followers <= 0) return null;
@@ -138,16 +130,14 @@ function extractFromNotes(notes) {
 
 // Fill in blank fields by inferring from other available data in the row
 function fillInferred(f) {
+  // A valid profile is stronger platform evidence than unstructured Notes.
+  if (!f.platform && f.platform_link) f.platform = classifyProfile(f.platform_link)?.platform;
   // Extract structured data buried in the notes field
   if (f.notes) {
     const fromNotes = extractFromNotes(f.notes);
     if (!f.deliverables && fromNotes.deliverables) f.deliverables = fromNotes.deliverables;
     if (!f.phone_number && fromNotes.phone_number) f.phone_number = fromNotes.phone_number;
     if (!f.platform && fromNotes.platform) f.platform = fromNotes.platform;
-  }
-  // Derive platform from profile link if still not set
-  if (!f.platform && f.platform_link) {
-    f.platform = inferPlatformFromUrl(f.platform_link);
   }
   // Derive category from followers if not provided
   if (!f.category && f.followers) {
@@ -242,15 +232,11 @@ function prepareRows(raw, choices = {}) {
       } else if (field === 'platform_link') {
         const link = String(v ?? '').trim();
         if (!link) {
-          issue(number, 'profile_link_skipped', 'Profile link is blank; existing profile link will be preserved.');
+          issue(number, 'profile_link_skipped', 'Profile link is blank; the row needs identity review.');
         } else {
-          try {
-            const url = new URL(link);
-            if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.includes('.') || url.username || url.password || /\s/.test(link) || link.length > 500) throw Error('invalid');
-            f.platform_link = link;
-          } catch {
-            issue(number, 'profile_link_skipped', 'Profile link is invalid; enter an absolute HTTP(S) URL. Existing profile link will be preserved.');
-          }
+          // Keep the original input for review; profile purpose and declared
+          // platform are validated together after all source columns are mapped.
+          f.platform_link = link;
         }
       } else if (['followers', 'avg_views'].includes(field)) f[field] = parseNum(v);
       else if (field === 'platform') f.platform = normalizePlatform(v);
@@ -286,7 +272,30 @@ function readRows(req) {
   return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
 }
 
-// POST /api/import/preview — returns parsed rows without saving
+// Match only against claimed profile addresses, not provider-verified identities.
+// Use the same plan for preview and commit. A changed profile or saved row
+// invalidates the preview rather than applying updates to stale data.
+const ROSTER_FIELDS = 'id,name,category,domain,platform,platform_link,followers,region,avg_views,rate,deliverables,phone_number,manager_phone,language,notes';
+async function prepareIdentity(queryable, req, prepared, choices, raw) {
+  const people = (await queryable.query('SELECT '+ROSTER_FIELDS+' FROM influencers')).rows;
+  const plan = planRosterRows(prepared.rows,people);
+  const identity_summary={new:0,update:0,review:0}, identityIssues=[];
+  plan.forEach((decision,i)=>{
+    identity_summary[decision.status]++;
+    if(decision.status==='review'){
+      prepared.issue_counts.identity_review=(prepared.issue_counts.identity_review||0)+1;
+      if(identityIssues.length<100)identityIssues.push({row:raw[i].__rowNum__!==undefined?raw[i].__rowNum__+1:i+2,code:'identity_review',message:decision.message});
+    }
+  });
+  prepared.issues=[...identityIssues,...prepared.issues].slice(0,100);
+  const preview_token=createHash('sha256')
+    .update(req.file.buffer)
+    .update(JSON.stringify(Object.entries(choices).sort(([a],[b])=>a.localeCompare(b))))
+    .update(JSON.stringify(plan)).digest('hex');
+  return {plan,identity_summary,preview_token};
+}
+
+// POST /api/import/preview — returns parsed rows and identity decisions without saving
 router.post('/preview', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
@@ -294,13 +303,18 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     if (!raw.length) return res.status(400).json({ error: 'Spreadsheet is empty' });
     const choices = readChoices(req);
     if (!choices) return res.status(400).json({ error: 'Invalid column selection' });
-    const { rows, ...mapping } = prepareRows(raw, choices);
-    res.json({ total_rows: raw.length, ...mapping, preview: rows.slice(0, 5) });
+    const prepared=prepareRows(raw,choices);
+    const {plan,identity_summary,preview_token}=await prepareIdentity(db,req,prepared,choices,raw);
+    const { rows, ...mapping }=prepared;
+    res.json({ total_rows:raw.length,...mapping,identity_summary,preview_token,
+      preview:rows.slice(0,5).map((row,i)=>({...row,identity_status:plan[i].status,
+        identity_note:plan[i].status==='review'?plan[i].message:undefined})) });
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
-// POST /api/import/influencers — actually import using the same mapping and validation
+// POST /api/import/influencers — require a current preview and only write unambiguous rows
 router.post('/influencers', upload.single('file'), async (req, res) => {
+  let client;
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
     const raw = readRows(req);
@@ -310,65 +324,72 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
     const prepared = prepareRows(raw, choices);
     if (prepared.collisions.some(c => !c.resolved))
       return res.status(400).json({ error: 'Choose or skip each conflicting rate and profile-link column in preview before importing.' });
+    if(!/^[a-f0-9]{64}$/.test(req.body?.preview_token||''))
+      return res.status(409).json({error:'Preview the file again before importing.'});
 
-    let inserted = 0, updated = 0, errors = [];
-
-    for (let i = 0; i < raw.length; i++) {
-      const f = prepared.rows[i];
-      if (!f.name) { errors.push({ row: i + 2, error: 'Missing name' }); continue; }
-
-      try {
-        // Upsert by (name, platform) — an influencer can have one row per platform.
-        // Match on IS NOT DISTINCT FROM so NULL platform matches NULL correctly.
-        const existing = await db.query(
-          `SELECT id FROM influencers WHERE name ILIKE $1 AND platform IS NOT DISTINCT FROM $2`,
-          [f.name, f.platform || null]
-        );
-
-        if (existing.rows.length) {
-          await db.query(
-            `UPDATE influencers SET name=$1,
-              category=COALESCE(NULLIF($2,''),category),
-              domain=COALESCE(NULLIF($3,''),domain),
-              platform=COALESCE($4,platform),
-              platform_link=COALESCE(NULLIF($5,''),platform_link),
-              followers=COALESCE(NULLIF($6,0),followers),
-              region=COALESCE(NULLIF($7,''),region),
-              avg_views=COALESCE(NULLIF($8,0),avg_views),
-              rate=COALESCE(NULLIF($9,0),rate),
-              deliverables=COALESCE(NULLIF($10,''),deliverables),
-              phone_number=COALESCE(NULLIF($11,''),phone_number),
-              manager_phone=COALESCE(NULLIF($12,''),manager_phone),
-              language=COALESCE(NULLIF($13,''),language),
-              notes=COALESCE(NULLIF($14,''),notes)
-             WHERE id=$15`,
-            [f.name, f.category||'', f.domain||'', f.platform||null, f.platform_link||'',
-             f.followers||0, f.region||'', f.avg_views||0, f.rate||0, f.deliverables||'',
-             f.phone_number||'', f.manager_phone||'', f.language||'', f.notes||'',
-             existing.rows[0].id]
-          );
+    client=await db.getClient();
+    await client.query('BEGIN');
+    // Same short-lived roster lock used by campaign import. No external calls.
+    await client.query('LOCK TABLE influencers IN SHARE ROW EXCLUSIVE MODE');
+    const {plan,identity_summary,preview_token}=await prepareIdentity(client,req,prepared,choices,raw);
+    if(preview_token!==req.body.preview_token){
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'The file, profile matches, or saved values changed. Preview again.'});
+    }
+    let inserted=0,updated=0,errors=[];
+    for(let i=0;i<raw.length;i++){
+      const f=prepared.rows[i],decision=plan[i], rowNumber=raw[i].__rowNum__!==undefined?raw[i].__rowNum__+1:i+2;
+      if(decision.status==='review'){
+        errors.push({row:rowNumber,error:decision.message});continue;
+      }
+      const {profile,person}=decision;
+      await client.query('SAVEPOINT master_import_row');
+      try{
+        if(decision.status==='update'){
+          // Preserve the existing claimed name and URL representation. A
+          // spreadsheet is not permission to rebind an existing creator.
+          await client.query(
+            `UPDATE influencers SET category=COALESCE(NULLIF($1,''),category),
+              domain=COALESCE(NULLIF($2,''),domain),
+              followers=COALESCE(NULLIF($3,0),followers),
+              region=COALESCE(NULLIF($4,''),region),
+              avg_views=COALESCE(NULLIF($5,0),avg_views),
+              rate=COALESCE(NULLIF($6,0),rate),
+              deliverables=COALESCE(NULLIF($7,''),deliverables),
+              phone_number=COALESCE(NULLIF($8,''),phone_number),
+              manager_phone=COALESCE(NULLIF($9,''),manager_phone),
+              language=COALESCE(NULLIF($10,''),language),
+              notes=COALESCE(NULLIF($11,''),notes)
+             WHERE id=$12`,
+            [f.category||'',f.domain||'',f.followers||0,f.region||'',f.avg_views||0,
+             f.rate||0,f.deliverables||'',f.phone_number||'',f.manager_phone||'',
+             f.language||'',f.notes||'',person.id]);
           updated++;
-        } else {
-          await db.query(
+        }else{
+          await client.query(
             `INSERT INTO influencers (name, category, domain, platform, platform_link, followers, region,
               avg_views, rate, deliverables, phone_number, manager_phone, language, notes)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-            [f.name, f.category||null, f.domain||null, f.platform||null, f.platform_link||null,
-             f.followers||0, f.region||null, f.avg_views||0, f.rate ?? null, f.deliverables||null,
-             f.phone_number||null, f.manager_phone||null, f.language||null, f.notes||null]
-          );
+            [f.name,f.category||null,f.domain||null,profile.platform,profile.url,
+             f.followers||0,f.region||null,f.avg_views||0,f.rate??null,f.deliverables||null,
+             f.phone_number||null,f.manager_phone||null,f.language||null,f.notes||null]);
           inserted++;
         }
-      } catch (rowErr) {
-        errors.push({ row: i + 2, error: 'Unable to import this row. Check field sizes and values.' });
+      }catch(rowErr){
+        await client.query('ROLLBACK TO SAVEPOINT master_import_row');
+        if(!rowErr.code || !/^(22|23)/.test(rowErr.code))throw rowErr;
+        errors.push({row:rowNumber,error:'Unable to import this row. Check field sizes and values.'});
       }
+      await client.query('RELEASE SAVEPOINT master_import_row');
     }
-
-    await db.query(`INSERT INTO activity_log (user_id, entity_type, action, changes) VALUES ($1,'influencer','imported',$2)`,
-      [req.user.id, JSON.stringify({ inserted, updated, errors: errors.length })]);
-
-    res.json({ inserted, updated, errors, total: raw.length, issues: prepared.issues, issue_counts: prepared.issue_counts, skipped_headers: prepared.skipped_headers });
-  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
+    if(inserted||updated)await client.query(`INSERT INTO activity_log (user_id, entity_type, action, changes) VALUES ($1,'influencer','imported',$2)`,
+      [req.user.id,JSON.stringify({inserted,updated,errors:errors.length})]);
+    await client.query('COMMIT');
+    res.json({inserted,updated,errors,total:raw.length,identity_summary,issues:prepared.issues,issue_counts:prepared.issue_counts,skipped_headers:prepared.skipped_headers});
+  } catch(err){
+    if(client)try{await client.query('ROLLBACK');}catch{}
+    res.status(500).json({error:'Internal server error'});
+  } finally {client?.release();}
 });
 
 module.exports = router;
