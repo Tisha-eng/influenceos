@@ -5,6 +5,7 @@ import { Btn, Modal } from './ui';
 
 const labels = { match: 'Matched', update: 'Update campaign', new: 'Create profile', review: 'Review', duplicate: 'Duplicate' };
 const existing = row => ['match','update'].includes(row.status);
+const bulkEligible = row => existing(row) && !row.requiresIndividual && !!row.previewToken;
 const bar = { display:'flex', flexWrap:'wrap', alignItems:'center', gap:10 };
 const detail = { color:'#64748b', fontSize:12, fontWeight:400 };
 
@@ -52,7 +53,7 @@ export default function CampaignImport({ id, onComplete }) {
     setBusy(true);
     setError('');
     try {
-      const choices = chosen.map(({ source, status, name, link, profileId }) => ({ source, status, name, link, profileId }));
+      const choices = chosen.map(({ source, status, name, link, profileId, previewToken }) => ({ source, status, name, link, profileId, previewToken }));
       const result = await campaigns.bulkImport(id,'confirm',file,plan,choices);
       setFile(null);
       onComplete(result);
@@ -82,27 +83,28 @@ export default function CampaignImport({ id, onComplete }) {
         {error && <div role="alert" style={{color:'#b91c1c'}}>{error}</div>}
         {!!rows.length && <>
           <div style={bar}>
-            <Btn disabled={busy} onClick={()=>setSelected(rows.filter(existing).map(r=>r.source))}>Select existing only ({rows.filter(existing).length})</Btn>
+            <Btn disabled={busy} onClick={()=>setSelected(rows.filter(bulkEligible).map(r=>r.source))}>Select existing only ({rows.filter(bulkEligible).length})</Btn>
             <Btn disabled={busy} onClick={()=>setSelected([])}>Clear</Btn>
           </div>
           <div style={{maxHeight:'42vh',overflowY:'auto'}}>
             {[...groups].map(([section,items])=><div key={section}>
               <div style={{background:'#f1f5f9',padding:9,fontWeight:600}}>{section} · {items.length}</div>
               {items.map(r=><label key={r.source} style={{display:'flex',gap:8,padding:'12px 4px',alignItems:'flex-start',borderBottom:'1px solid #eee'}}>
-                <input type="checkbox" disabled={busy || (!existing(r) && r.status!=='new')} checked={selected.includes(r.source)}
+                <input type="checkbox" disabled={busy || !r.previewToken || (!existing(r) && r.status!=='new')} checked={selected.includes(r.source)}
                   onChange={e=>setSelected(e.target.checked ? [...selected,r.source] : selected.filter(s=>s!==r.source))} />
                 <span style={{minWidth:0,flex:1}}>
                   <strong>{r.name || r.savedName || r.source}</strong>
                   {r.savedName && r.savedName!==r.name && <div>Matched to {r.savedName}</div>}
                   <div style={detail}>{[r.source,r.platform,r.fields?.content_type,r.genre || r.fields?.genre].filter(Boolean).join(' · ')}</div>
                   <div style={detail}>{r.link || r.savedLink}</div>
+                  {r.before && Object.entries(r.fields || {}).filter(([k,v])=>String(r.before[k]??'')!==String(v)).map(([k,v])=><div key={k} style={detail}>{k.replaceAll('_',' ')}: {String(r.before[k]??'—')} → {String(v)}</div>)}
                   {r.message && <div style={{color:'#92400e'}}>{r.message}</div>}
                 </span>
                 <strong style={{fontSize:12,color:existing(r)?'#047857':'#92400e'}}>{labels[r.status]}</strong>
               </label>)}
             </div>)}
           </div>
-          <div style={detail}>Only selected rows will be imported. Blank cells keep saved values. Select new profiles individually.</div>
+          <div style={detail}>Only selected rows will be imported. Blank cells keep saved values. Select new profiles and different-name matches individually.</div>
           <div style={{...bar,justifyContent:'space-between'}}>
             <strong>{chosen.length} selected · {creates} new profiles</strong>
             <Btn variant="primary" disabled={busy || !chosen.length} onClick={save}>Import selected</Btn>

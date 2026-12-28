@@ -264,7 +264,7 @@ router.post('/:id/influencers', async (req, res, next) => {
 router.post('/:id/influencers/bulk', (req,res)=>res.status(409).json({error:'Refresh the page to preview your upload.'}));
 router.post('/:id/influencers/bulk/:action', upload.single('file'), async (req,res,next)=>{
   const {action,id}=req.params;
-  const {readRows,previewRows,importRows}=require('../campaignImport');
+  const {readRows,previewRows,importRows,attachPreviewTokens}=require('../campaignImport');
   if (!req.file || !['plans','preview','confirm'].includes(action))
     return res.status(400).json({error:'Choose a spreadsheet and preview it first.'});
   let workbook, rows, selected;
@@ -295,8 +295,8 @@ router.post('/:id/influencers/bulk/:action', upload.single('file'), async (req,r
       return res.status(404).json({error:'Campaign not found'});
     }
     const people=(await client.query('SELECT id,name,platform,platform_link FROM influencers')).rows;
-    const assigned=(await client.query('SELECT influencer_id FROM campaign_influencers WHERE campaign_id=$1',[id])).rows;
-    const preview=previewRows(people,rows,date1904,new Set(assigned.map(p=>p.influencer_id)));
+    const assigned=(await client.query('SELECT id,influencer_id,status,genre,utm_link,live_url,live_date,comments,notes,content_type,deliverable_count,agreed_rate FROM campaign_influencers WHERE campaign_id=$1'+(action==='confirm'?' FOR UPDATE':''),[id])).rows;
+    const preview=attachPreviewTokens(previewRows(people,rows,date1904,new Set(assigned.map(p=>p.influencer_id))),assigned,req.file.buffer,req.body.plan,id);
     if (action==='preview') {
       await client.query('COMMIT');
       return res.json({rows:preview});
@@ -306,11 +306,12 @@ router.post('/:id/influencers/bulk/:action', upload.single('file'), async (req,r
     const stale=preview.some(p=>{
       const choice=choices.get(p.source);
       return choice && (!['new','match','update'].includes(p.status) || p.status!==choice.status ||
-        p.profileId!==choice.profileId || p.name!==choice.name || p.link!==choice.link);
+        p.profileId!==choice.profileId || p.name!==choice.name || p.link!==choice.link ||
+        !choice.previewToken || p.previewToken!==choice.previewToken);
     });
     if (stale || chosen.length!==selected.length) {
       await client.query('ROLLBACK');
-      return res.status(409).json({error:'The selection or matches changed. Preview again.'});
+      return res.status(409).json({error:'The file, selection, or saved assignment changed. Preview again.'});
     }
     const result=await importRows(client,id,chosen,date1904,new Map(selected.map(x=>[x.source,x.profileId])));
     await client.query('COMMIT');
