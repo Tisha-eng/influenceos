@@ -48,7 +48,7 @@ export default function Layout() {
       <a className="skip-link" href="#main-content">Skip to content</a>
       {menuOpen && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMenuOpen(false)} />}
       <aside ref={sidebar} className={'sidebar' + (menuOpen ? ' sidebar-open' : '')} id="primary-navigation">
-        <div className="brand"><span className="brand-mark">IO</span><div><strong>InfluenceOS</strong><span>Brand Bike Ga</span></div><button className="nav-close" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><X size={18} /></button></div>
+        <div className="brand"><span className="brand-mark">BB</span><div><strong>BrandBikega</strong><span>Influencer operations</span></div><button className="nav-close" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><X size={18} /></button></div>
         <div className="nav-label">WORKSPACE</div>
         <nav className="nav-list" aria-label="Primary navigation">
           {NAV.map(({ to, icon: Icon, label }) => <NavLink key={to} to={to} onClick={() => setMenuOpen(false)} className={({ isActive }) => 'nav-link' + (isActive ? ' nav-link-active' : '')}><Icon size={18} aria-hidden="true" /><span>{label}</span></NavLink>)}

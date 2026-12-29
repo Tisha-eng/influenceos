@@ -409,7 +409,7 @@ router.delete('/:id/payment-terms/:termId', async (req, res) => {
 });
 
 // Campaign deletion: preview and transaction use the same live-data checks.
-const ACCOUNT_DELETE_ERROR = 'Permanent deletion requires a signed-in InfluenceOS team account that still exists. Sign in again or contact your team administrator.';
+const ACCOUNT_DELETE_ERROR = 'Permanent deletion requires a signed-in BrandBikega team account that still exists. Sign in again or contact your team administrator.';
 async function deletionAccountExists(query, userId, lock = false) {
   if (!userId) return false;
   const result = await query(`SELECT id FROM users WHERE id=$1${lock ? ' FOR SHARE' : ''}`, [userId]);
