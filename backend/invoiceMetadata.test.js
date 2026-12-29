@@ -43,7 +43,7 @@ test('ordinary financial JSON includes metadata only and downloads still return 
     if (trimmed.includes('to_regclass')) return {rows:[{relation:'campaign_briefs',texts:'campaign_brief_texts'}]};
     if (trimmed.startsWith('SELECT c.*')) return {rows:[{id:'camp',name:'QA campaign',status:'planning',briefs:[],brief_texts:[]}]};
     if (trimmed.startsWith('SELECT ci.*') || trimmed.startsWith('SELECT c.id,')) return {rows:[]};
-    if (trimmed.startsWith('SELECT * FROM influencers')) return {rows:[{id:'creator',name:'QA creator'}]};
+    if (trimmed.startsWith('SELECT *, xmin::text AS edit_version FROM influencers')) return {rows:[{id:'creator',name:'QA creator'}]};
     if (trimmed.startsWith('SELECT invoice_pdf, invoice_filename')) {
       if (trimmed.includes('campaign_payment_terms')) return {rows:[{invoice_pdf:clientPdf,invoice_filename:'Client.pdf'}]};
       return {rows:[{invoice_pdf:creatorPdf,invoice_filename:'Creator.pdf'}]};

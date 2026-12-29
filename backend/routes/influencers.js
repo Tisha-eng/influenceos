@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const db = require('../db');
 const auth = require('../middleware/auth');
+const { youtubeProfile, lookupUrl, readChannel, changesYoutubeIdentity, nonnegativeInteger } = require('../youtubeRefresh');
 
 router.use(auth);
 
@@ -28,7 +29,7 @@ router.get('/', async (req, res) => {
 
     const countResult = await db.query(`SELECT COUNT(*) FROM influencers ${where}`, params);
     const dataResult = await db.query(
-      `SELECT * FROM influencers ${where} ORDER BY ${sortCol} ${sortDir}${sortCol === 'rate' ? ' NULLS LAST' : ''} LIMIT $${p} OFFSET $${p+1}`,
+      `SELECT * FROM influencers ${where} ORDER BY ${sortCol} ${sortDir}${['rate','followers','avg_views'].includes(sortCol) ? ' NULLS LAST' : ''} LIMIT $${p} OFFSET $${p+1}`,
       [...params, parseInt(limit), offset]
     );
 
@@ -39,7 +40,7 @@ router.get('/', async (req, res) => {
 // GET /api/influencers/:id
 router.get('/:id', async (req, res) => {
   try {
-    const inf = await db.query('SELECT * FROM influencers WHERE id=$1', [req.params.id]);
+    const inf = await db.query('SELECT *, xmin::text AS edit_version FROM influencers WHERE id=$1', [req.params.id]);
     if (!inf.rows.length) return res.status(404).json({ error: 'Not found' });
 
     // campaigns this influencer is in
@@ -83,19 +84,37 @@ router.post('/', async (req, res) => {
 // PUT /api/influencers/:id
 router.put('/:id', async (req, res) => {
   try {
-    const f = req.body;
-    const result = await db.query(
-      `UPDATE influencers SET name=$1, category=$2, domain=$3, platform=$4, platform_link=$5,
-        followers=$6, region=$7, avg_views=$8, rate=$9, deliverables=$10,
-        phone_number=$11, manager_phone=$12, language=$13, notes=$14
-       WHERE id=$15 RETURNING *`,
-      [f.name, f.category, f.domain, f.platform, f.platform_link, f.followers||0, f.region,
-       f.avg_views||0, f.rate||0, f.deliverables, f.phone_number, f.manager_phone, f.language, f.notes,
-       req.params.id]
-    );
-    if (!result.rows.length) return res.status(404).json({ error: 'Not found' });
+    const {changes,expected_version,confirm_channel_change}=req.body||{};
+    if(typeof expected_version!=='string'||!/^\d+$/.test(expected_version)||!changes||typeof changes!=='object'||Array.isArray(changes))
+      return res.status(409).json({error:'Refresh this profile before editing.'});
+    const allowed=['name','category','domain','platform','platform_link','followers','region','avg_views','rate','deliverables','phone_number','manager_phone','language','notes'];
+    const keys=Object.keys(changes);
+    if(!keys.length||keys.some(k=>!allowed.includes(k)))return res.status(400).json({error:'Choose valid profile fields to edit.'});
+    const values={};
+    for(const k of keys){
+      let v=changes[k];
+      if(['followers','avg_views','rate'].includes(k)){
+        if(v===null||v==='')v=null;
+        else {v=nonnegativeInteger(v);if(v===null||v>2147483647)return res.status(400).json({error:'Enter a valid non-negative whole number.'});}
+      }else if(v!==null&&typeof v!=='string')return res.status(400).json({error:'Invalid profile field.'});
+      if(['category','platform'].includes(k)&&v==='')v=null;
+      values[k]=v;
+    }
+    const row=await db.query('SELECT *, xmin::text AS edit_version FROM influencers WHERE id=$1',[req.params.id]);
+    if(!row.rows.length)return res.status(404).json({error:'Not found'});
+    const previous=row.rows[0];
+    if(previous.edit_version!==expected_version)return res.status(409).json({error:'This profile changed. Reload it before saving.'});
+    if(changesYoutubeIdentity(previous,{...previous,...values})){
+      if(confirm_channel_change!==true)return res.status(409).json({error:'Confirm the channel change; existing roster stats will become unavailable.'});
+      if(keys.some(k=>k==='followers'||k==='avg_views'))return res.status(400).json({error:'Save the corrected channel first, then enter its own stats.'});
+      values.followers=null;
+      values.avg_views=null;
+    }
+    const fields=Object.keys(values);
+    const result=await db.query('UPDATE influencers SET '+fields.map((k,i)=>k+'=$'+(i+1)).join(', ')+' WHERE id=$'+(fields.length+1)+' AND xmin::text=$'+(fields.length+2)+' RETURNING *, xmin::text AS edit_version',[...fields.map(k=>values[k]),req.params.id,expected_version]);
+    if(!result.rows.length)return res.status(409).json({error:'This profile changed. Reload it before saving.'});
     await db.query(`INSERT INTO activity_log (user_id, entity_type, entity_id, action, changes) VALUES ($1,'influencer',$2,'updated',$3)`,
-      [req.user.id, req.params.id, JSON.stringify(f)]);
+      [req.user.id,req.params.id,JSON.stringify(values)]);
     res.json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
@@ -114,36 +133,10 @@ router.get('/meta/domains', async (req, res) => {
   res.json(result.rows.map(r => r.domain));
 });
 
-// Extract a YouTube channel identifier and type from a profile URL
-function parseYouTubeUrl(url) {
-  if (!url) return null;
-  try {
-    const u = new URL(url.startsWith('http') ? url : `https://${url}`);
-    const path = u.pathname.replace(/\/$/, '');
-    // /@handle or /handle starting with @
-    const handleMatch = path.match(/^\/@?(.+)$/);
-    if (path.startsWith('/@') || (u.hostname.includes('youtube') && path.match(/^\/@/))) {
-      return { type: 'handle', value: `@${path.replace(/^\/@?/, '')}` };
-    }
-    // /channel/UCxxxxxx
-    const channelMatch = path.match(/^\/channel\/(UC[\w-]+)/);
-    if (channelMatch) return { type: 'id', value: channelMatch[1] };
-    // /c/name or /user/name
-    const cMatch = path.match(/^\/(?:c|user)\/(.+)/);
-    if (cMatch) return { type: 'username', value: cMatch[1] };
-    // bare handle after @
-    if (path.match(/^\/@/)) return { type: 'handle', value: path.replace(/^\//, '') };
-    // fallback: treat last path segment as handle
-    const last = path.split('/').filter(Boolean).pop();
-    if (last) return { type: 'handle', value: last.startsWith('@') ? last : `@${last}` };
-  } catch {}
-  return null;
-}
-
 // POST /api/influencers/:id/refresh-stats — fetch live stats from YouTube
 router.post('/:id/refresh-stats', async (req, res) => {
   try {
-    const row = await db.query('SELECT * FROM influencers WHERE id=$1', [req.params.id]);
+    const row = await db.query('SELECT *, xmin::text AS edit_version FROM influencers WHERE id=$1', [req.params.id]);
     if (!row.rows.length) return res.status(404).json({ error: 'Not found' });
     const inf = row.rows[0];
 
@@ -157,38 +150,33 @@ router.post('/:id/refresh-stats', async (req, res) => {
         message: `Auto-refresh is not supported for ${inf.platform || 'this platform'}.` });
     }
 
-    const apiKey = process.env.YOUTUBE_API_KEY;
-    if (!apiKey) return res.status(500).json({ error: 'YOUTUBE_API_KEY not configured on the server' });
-
-    const parsed = parseYouTubeUrl(inf.platform_link);
-    if (!parsed) return res.status(400).json({ error: 'Could not parse YouTube channel URL' });
-
-    // Build YouTube API request
-    let ytUrl;
-    const base = 'https://www.googleapis.com/youtube/v3/channels';
-    const parts = 'part=statistics,contentDetails';
-    if (parsed.type === 'handle') ytUrl = `${base}?${parts}&forHandle=${encodeURIComponent(parsed.value)}&key=${apiKey}`;
-    else if (parsed.type === 'id') ytUrl = `${base}?${parts}&id=${encodeURIComponent(parsed.value)}&key=${apiKey}`;
-    else ytUrl = `${base}?${parts}&forUsername=${encodeURIComponent(parsed.value)}&key=${apiKey}`;
-
-    const ytRes = await fetch(ytUrl);
-    if (!ytRes.ok) return res.status(502).json({ error: `YouTube API error: ${ytRes.status}` });
-    const ytData = await ytRes.json();
-
-    if (!ytData.items?.length) return res.status(404).json({ error: 'YouTube channel not found. Check the profile URL.' });
-
-    const stats = ytData.items[0].statistics;
-    const subscribers = parseInt(stats.subscriberCount || 0);
-    const totalViews = parseInt(stats.viewCount || 0);
-    const videoCount = parseInt(stats.videoCount || 1);
-    const avgViews = videoCount > 0 ? Math.round(totalViews / videoCount) : 0;
-
-    await db.query(
-      `UPDATE influencers SET followers=$1, avg_views=$2 WHERE id=$3`,
-      [subscribers, avgViews, req.params.id]
-    );
-
-    res.json({ updated: true, followers: subscribers, avg_views: avgViews, video_count: videoCount });
+    const profile=youtubeProfile(inf.platform_link,inf.platform);
+    if(!profile)return res.status(400).json({error:'Use a valid YouTube channel profile URL, not a video or other link.'});
+    const apiKey=process.env.YOUTUBE_API_KEY;
+    if(!apiKey)return res.status(500).json({error:'YouTube refresh is not configured on the server.'});
+    const ytRes=await fetch(lookupUrl(profile,apiKey),{signal:AbortSignal.timeout(12000)});
+    if(!ytRes.ok)return res.status(502).json({error:'YouTube could not return channel statistics.'});
+    const data=await ytRes.json();
+    const stats=readChannel(data,profile);
+    if(!stats)return res.status(404).json({error:'The requested YouTube channel could not be uniquely verified. No stats changed.'});
+    if(profile.kind!=='channel'||stats.followers===null||stats.avg_views===null){
+      const current=await db.query('SELECT xmin::text AS edit_version FROM influencers WHERE id=$1',[inf.id]);
+      if(current.rows[0]?.edit_version!==inf.edit_version)return res.status(409).json({error:'The profile or saved stats changed during refresh. No stats were overwritten.'});
+    }
+    // A mutable handle or legacy username may be reassigned. Without stored
+    // provider-ID provenance, report the resolved channel for explicit review
+    // rather than writing counts as if it were a known identity.
+    if(profile.kind!=='channel')return res.json({skipped:true,reason:'channel_review',edit_version:inf.edit_version,channel_url:'https://www.youtube.com/channel/'+stats.id,channel_title:stats.title,
+      message:'Confirm the resolved channel before saving stats. No stats changed.'});
+    // A partial response is not a fresh pair of statistics. Existing values
+    // are saved observations only; never synthesize zero or a denominator.
+    if(stats.followers===null||stats.avg_views===null)return res.json({skipped:true,reason:'incomplete_statistics',edit_version:inf.edit_version,
+      unavailable:[...(stats.followers===null?['subscribers']:[]),...(stats.avg_views===null?['average views']:[])],
+      message:'YouTube did not return complete public statistics. Saved stats were not refreshed.'});
+    const saved=await db.query('UPDATE influencers SET followers=$1, avg_views=$2 WHERE id=$3 AND xmin::text=$4 AND platform=$5 AND platform_link IS NOT DISTINCT FROM $6 AND followers IS NOT DISTINCT FROM $7 AND avg_views IS NOT DISTINCT FROM $8 RETURNING followers,avg_views',
+      [stats.followers,stats.avg_views,inf.id,inf.edit_version,inf.platform,inf.platform_link,inf.followers,inf.avg_views]);
+    if(!saved.rows.length)return res.status(409).json({error:'The profile or saved stats changed during refresh. No stats were overwritten.'});
+    res.json({updated:true,followers:saved.rows[0].followers,avg_views:saved.rows[0].avg_views,video_count:stats.video_count});
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 

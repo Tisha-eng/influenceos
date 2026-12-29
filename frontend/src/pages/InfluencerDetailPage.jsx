@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { influencers as infApi } from '../lib/api';
-import { Card, Badge, Btn, Select, statusColor, fmtNum, fmtINR } from '../components/ui';
+import { Card, Badge, Btn, Select, statusColor, fmtMetric, fmtINR } from '../components/ui';
 import { ArrowLeft, Edit2, Save, X, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -26,23 +26,27 @@ export default function InfluencerDetailPage() {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(null);
+  const [baseline, setBaseline] = useState(null);
+  const [refreshNotice, setRefreshNotice] = useState(null);
 
   const { data: inf, isLoading } = useQuery({ queryKey: ['influencer', id], queryFn: () => infApi.get(id) });
 
   const updateMut = useMutation({
     mutationFn: (data) => infApi.update(id, data),
-    onSuccess: (updated) => { qc.setQueryData(['influencer', id], prev => ({ ...prev, ...updated })); setEditing(false); toast.success('Saved'); },
-    onError: (e) => toast.error(e),
+    onSuccess: (updated) => { qc.setQueryData(['influencer', id], prev => ({ ...prev, ...updated })); setEditing(false); setRefreshNotice(null); qc.invalidateQueries({queryKey:['influencers']}); toast.success('Saved'); },
+    onError: (e) => { qc.invalidateQueries({queryKey:['influencer', id]}); toast.error(e); },
   });
 
   const refreshMut = useMutation({
     mutationFn: () => infApi.refreshStats(id),
     onSuccess: (data) => {
-      if (data.skipped) { toast(data.message, { icon: 'ℹ️' }); return; }
-      qc.invalidateQueries(['influencer', id]);
-      toast.success(`Stats updated — ${fmtNum(data.followers)} subscribers, ${fmtNum(data.avg_views)} avg views`);
+      if (data.skipped) { setRefreshNotice(data); return; }
+      setRefreshNotice(null);
+      qc.invalidateQueries({queryKey:['influencer', id]});
+      qc.invalidateQueries({queryKey:['influencers']});
+      toast.success(`Stats updated — ${fmtMetric(data.followers)} subscribers, ${fmtMetric(data.avg_views)} lifetime avg views`);
     },
-    onError: (e) => toast.error(typeof e === 'string' ? e : 'Failed to fetch stats'),
+    onError: (e) => { setRefreshNotice(null); qc.invalidateQueries({queryKey:['influencer', id]}); toast.error(typeof e === 'string' ? e : 'Failed to fetch stats'); },
   });
 
   if (isLoading) return <div style={{ color: '#888', padding: 40 }}>Loading…</div>;
@@ -56,7 +60,16 @@ export default function InfluencerDetailPage() {
   }
   if (!inf) return <div style={{ color: '#888', padding: 40 }}>Not found.</div>;
 
-  const startEdit = () => { setForm({ ...inf }); setEditing(true); };
+  const startEdit = (channelUrl) => { setBaseline({...inf}); setForm({...inf,...(typeof channelUrl==='string'?{platform_link:channelUrl}:{})}); setEditing(true); };
+  const saveEdit = () => {
+    const fields=['name','category','domain','platform','platform_link','followers','region','avg_views','rate','deliverables','phone_number','manager_phone','language','notes'];
+    const changes=Object.fromEntries(fields.filter(k=>String(form[k]??'')!==String(baseline[k]??'')).map(k=>[k,form[k]]));
+    if(!Object.keys(changes).length){setEditing(false);return;}
+    const linkChanged=(Object.hasOwn(changes,'platform')||Object.hasOwn(changes,'platform_link'))&&(baseline.platform==='YT'||form.platform==='YT');
+    const confirmed=!linkChanged||window.confirm('Changing to a different YouTube channel makes previous saved stats unavailable. Save the new profile first, then refresh or enter its own stats. Continue?');
+    if(!confirmed)return;
+    updateMut.mutate({changes,expected_version:baseline.edit_version,confirm_channel_change:linkChanged});
+  };
   const f = (k) => (v) => setForm(prev => ({ ...prev, [k]: v }));
 
 
@@ -79,7 +92,7 @@ export default function InfluencerDetailPage() {
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           {(inf.platform === 'YT' || inf.platform === 'Instagram') && !editing && (
-            <Btn onClick={() => refreshMut.mutate()} disabled={refreshMut.isPending}
+            <Btn onClick={() => refreshMut.mutate()} disabled={refreshMut.isPending || updateMut.isPending}
               title={inf.platform === 'Instagram' ? 'Instagram requires manual entry' : 'Fetch latest stats from YouTube'}>
               <RefreshCw size={14} style={{ animation: refreshMut.isPending ? 'spin 1s linear infinite' : 'none' }} />
               {refreshMut.isPending ? 'Fetching…' : 'Refresh Stats'}
@@ -88,9 +101,9 @@ export default function InfluencerDetailPage() {
           {editing ? (
             <>
               <Btn onClick={() => setEditing(false)}><X size={14} /> Cancel</Btn>
-              <Btn variant="primary" onClick={() => updateMut.mutate(form)} disabled={updateMut.isPending}><Save size={14} /> {updateMut.isPending ? 'Saving…' : 'Save Changes'}</Btn>
+              <Btn variant="primary" onClick={saveEdit} disabled={updateMut.isPending}><Save size={14} /> {updateMut.isPending ? 'Saving…' : 'Save Changes'}</Btn>
             </>
-          ) : <Btn onClick={startEdit}><Edit2 size={14} /> Edit</Btn>}
+          ) : <Btn onClick={()=>startEdit()} disabled={refreshMut.isPending}><Edit2 size={14} /> Edit</Btn>}
         </div>
       </div>
 
@@ -109,8 +122,16 @@ export default function InfluencerDetailPage() {
         {/* Stats */}
         <Card>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Stats & Rates</div>
-          <Row editing={editing} form={form} f={f} label="Followers" value={fmtNum(inf.followers)} field="followers" type="number" />
-          <Row editing={editing} form={form} f={f} label="Average Views" value={fmtNum(inf.avg_views)} field="avg_views" type="number" />
+          <Row editing={editing} form={form} f={f} label="Followers" value={fmtMetric(inf.followers)} field="followers" type="number" />
+          <Row editing={editing} form={form} f={f} label="Average Views" value={fmtMetric(inf.avg_views)} field="avg_views" type="number" />
+          {inf.platform==='YT' && <p style={{color:'#64748b',fontSize:11,margin:'8px 0'}}>Saved roster statistics; YouTube average uses channel-lifetime views per public video, not recent campaign results.</p>}
+          {refreshNotice && !editing && (!refreshNotice.edit_version || refreshNotice.edit_version===inf.edit_version) && <div role="status" style={{fontSize:12,padding:8,color:'#92400e',background:'#fffbeb',marginBottom:8}}>
+            {refreshNotice.message}
+            {refreshNotice.channel_url && <div style={{display:'grid',gap:6,marginTop:6}}>
+              <a href={refreshNotice.channel_url} target="_blank" rel="noreferrer">{refreshNotice.channel_title || 'Open resolved YouTube channel'}</a>
+              <Btn onClick={()=>startEdit(refreshNotice.channel_url)}>Review channel URL</Btn>
+            </div>}
+          </div>}
           <Row editing={editing} form={form} f={f} label="Rate" value={fmtINR(inf.rate)} field="rate" type="number" />
           <Row editing={editing} form={form} f={f} label="Deliverables" value={inf.deliverables} field="deliverables" />
         </Card>

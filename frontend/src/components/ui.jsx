@@ -49,6 +49,9 @@ export function fmtNum(n) {
   if (n >= 1000) return Math.round(n / 1000) + 'K';
   return n.toString();
 }
+export function fmtMetric(n) {
+  return n === null || n === undefined || n === '' ? 'Unavailable' : Number(n) === 0 ? '0' : fmtNum(n);
+}
 export function fmtINR(n) {
   if (!n) return '—';
   return '₹' + Number(n).toLocaleString('en-IN');
