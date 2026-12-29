@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { influencers as infApi } from '../lib/api';
-import { PageHeader, Badge, Btn, Input, Select, fmtNum, fmtINR, Modal } from '../components/ui';
+import { PageHeader, Badge, Btn, Input, Select, fmtMetric, fmtINR, Modal } from '../components/ui';
 import { Plus, Search, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -105,8 +105,8 @@ export default function InfluencersPage() {
                   <td style={{ padding: '10px 14px' }}>{inf.category ? <Badge label={inf.category} color="indigo" /> : <span style={{ color: '#ccc' }}>—</span>}</td>
                   <td style={{ padding: '10px 14px', color: '#666' }}>{inf.domain || '—'}</td>
                   <td style={{ padding: '10px 14px', fontSize: 11, color: '#666' }}>{inf.platform || '—'}</td>
-                  <td style={{ padding: '10px 14px' }}>{fmtNum(inf.followers)}</td>
-                  <td style={{ padding: '10px 14px' }}>{fmtNum(inf.avg_views)}</td>
+                  <td style={{ padding: '10px 14px' }}>{fmtMetric(inf.followers)}</td>
+                  <td style={{ padding: '10px 14px' }}>{fmtMetric(inf.avg_views)}</td>
                   <td style={{ padding: '10px 14px' }}>{fmtINR(inf.rate)}</td>
                   <td style={{ padding: '10px 14px', color: '#666' }}>{inf.region || '—'}</td>
                 </tr>
