@@ -184,7 +184,21 @@ function noteSuggestion(v) {
   return match ? parseRate(match[1]) : null;
 }
 
-const SENSITIVE_FIELDS = new Set(['rate', 'platform_link']);
+// Metrics are nonnegative counts. Do not turn blank/unparseable values into zero.
+function parseMetric(v) {
+  if (typeof v !== 'string' && typeof v !== 'number') return null;
+  const match = String(v).trim().match(/^((?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?)\s*([KMB])?$/i);
+  if (!match) return null;
+  const [whole, fraction = ''] = match[1].replace(/,/g, '').split('.');
+  const factor = { K: 1000n, M: 1000000n, B: 1000000000n }[match[2]?.toUpperCase()] || 1n;
+  // Integer arithmetic avoids rounding a fractional count down to a false zero.
+  if (whole.length + fraction.length > 32) return null;
+  const numerator = BigInt(whole + fraction) * factor;
+  const denominator = 10n ** BigInt(fraction.length);
+  if (numerator % denominator !== 0n || numerator / denominator > 2147483647n) return null;
+  return Number(numerator / denominator);
+}
+const SENSITIVE_FIELDS = new Set(['rate', 'platform_link', 'followers', 'avg_views']);
 function prepareRows(raw, choices = {}) {
   const candidates = Object.create(null), mapped = Object.create(null);
   const unmapped = [], collisions = [], skipped = [];
@@ -238,7 +252,11 @@ function prepareRows(raw, choices = {}) {
           // platform are validated together after all source columns are mapped.
           f.platform_link = link;
         }
-      } else if (['followers', 'avg_views'].includes(field)) f[field] = parseNum(v);
+      } else if (['followers', 'avg_views'].includes(field)) {
+        const amount = parseMetric(v);
+        if (amount !== null) f[field] = amount;
+        else if (String(v ?? '').trim()) issue(number, 'metric_skipped', 'Invalid ' + (field === 'followers' ? 'follower count' : 'average views') + '; saved count will be preserved.');
+      }
       else if (field === 'platform') f.platform = normalizePlatform(v);
       else if (field === 'category') f.category = normalizeCategory(v);
       else f[field] = v;
@@ -351,9 +369,9 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
           await client.query(
             `UPDATE influencers SET category=COALESCE(NULLIF($1,''),category),
               domain=COALESCE(NULLIF($2,''),domain),
-              followers=COALESCE(NULLIF($3,0),followers),
+              followers=COALESCE($3,followers),
               region=COALESCE(NULLIF($4,''),region),
-              avg_views=COALESCE(NULLIF($5,0),avg_views),
+              avg_views=COALESCE($5,avg_views),
               rate=COALESCE(NULLIF($6,0),rate),
               deliverables=COALESCE(NULLIF($7,''),deliverables),
               phone_number=COALESCE(NULLIF($8,''),phone_number),
@@ -361,7 +379,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
               language=COALESCE(NULLIF($10,''),language),
               notes=COALESCE(NULLIF($11,''),notes)
              WHERE id=$12`,
-            [f.category||'',f.domain||'',f.followers||0,f.region||'',f.avg_views||0,
+            [f.category||'',f.domain||'',f.followers??null,f.region||'',f.avg_views??null,
              f.rate||0,f.deliverables||'',f.phone_number||'',f.manager_phone||'',
              f.language||'',f.notes||'',person.id]);
           updated++;
@@ -371,7 +389,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
               avg_views, rate, deliverables, phone_number, manager_phone, language, notes)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
             [f.name,f.category||null,f.domain||null,profile.platform,profile.url,
-             f.followers||0,f.region||null,f.avg_views||0,f.rate??null,f.deliverables||null,
+             f.followers??null,f.region||null,f.avg_views??null,f.rate??null,f.deliverables||null,
              f.phone_number||null,f.manager_phone||null,f.language||null,f.notes||null]);
           inserted++;
         }

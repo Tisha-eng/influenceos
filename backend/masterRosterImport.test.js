@@ -107,6 +107,33 @@ test('master roster HTTP preview/commit guards identity, source mapping and rate
       const {c}=await run([['Name','SM Link','Rate'],['A','https://youtube.com/@A',0],['B','https://youtube.com/@B',''],['C','https://youtube.com/@C',10000]]);
       assert.equal(c.inserted,3);assert.deepEqual(inserts().map(w=>w.params[8]),[null,null,10000]);
     });
+    await t.test('missing metrics stay unknown, explicit zero is retained and invalid cells are skipped',async()=>{
+      writes.length=0;people=[];
+      const header=['Name','Platform','SM Link','Followers','Average Views'];
+      const make=(n,f,v)=>[n,'Instagram','https://instagram.com/'+n,f,v];
+      const rows=[header,make('Unknown','',''),make('Zero',0,'0'),make('Bad','N/A','12 junk'),make('Count','1.001K','1,20,000'),make('Fraction','0.1','-1'),make('Overflow','3B','₹1,000')];
+      let {c}=await run(rows,{},'xlsx');
+      assert.equal(c.inserted,6);
+      assert.deepEqual(inserts().map(w=>[w.params[5],w.params[7]]),[[null,null],[0,0],[null,null],[1001,120000],[null,null],[null,null]]);
+      writes.length=0;people=rows.slice(1).map(r=>({id:r[0],name:r[0],platform:r[1],platform_link:r[2],followers:15,avg_views:20}));
+      ({c}=await run(rows,{},'xlsx'));
+      assert.equal(c.updated,6);
+      assert.deepEqual(updates().map(w=>[w.params[2],w.params[4]]),[[null,null],[0,0],[null,null],[1001,120000],[null,null],[null,null]]);
+      assert(updates().every(w=>w.sql.includes('followers=COALESCE($3,followers)')&&w.sql.includes('avg_views=COALESCE($5,avg_views)')));
+    });
+    await t.test('conflicting metric source columns require explicit selection; preview retains zero',async()=>{
+      writes.length=0;people=[];
+      const rows=[['Name','SM Link','Followers','Subscribers'],['A','https://instagram.com/a',0,500]];
+      const bytes=buffer(rows);let p=await call('preview',bytes);
+      assert.equal(p.body.collisions[0].field,'followers');
+      assert.equal(p.body.collisions[0].resolved,false);
+      assert.equal((await call('influencers',bytes)).status,400);
+      assert.equal(writes.length,0);
+      let result=await run(rows,{followers:'Followers'});
+      assert.equal(result.p.preview[0].followers,0);assert.equal(inserts()[0].params[5],0);
+      writes.length=0;result=await run(rows,{followers:null});
+      assert.equal(inserts()[0].params[5],null);
+    });
     await t.test('header conflicts block direct commit; exact selection independent of order',async()=>{
       writes.length=0;seed('YT',['A']);
       const base=[['Name','Platform','SM Link','Cost','Commercials (INR)'],['A','YT','https://youtube.com/@a',10000,15000]];

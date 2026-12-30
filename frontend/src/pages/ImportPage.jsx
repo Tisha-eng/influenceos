@@ -144,15 +144,15 @@ export default function ImportPage() {
 
           {preview.collisions?.length > 0 && <Card>
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Choose conflicting source columns</div>
-            <div style={{ fontSize: 12, color: '#777', marginBottom: 12 }}>Choose one source. Skipping the rate preserves existing rates; skipping the profile link means those rows need identity review. Other columns for that field will not be imported.</div>
+            <div style={{ fontSize: 12, color: '#777', marginBottom: 12 }}>Choose one source. Skipping a rate or metric preserves its existing value; skipping the profile link means those rows need identity review. Other columns for that field will not be imported.</div>
             {preview.collisions.map(c => <label key={c.field} style={{ display: 'block', fontSize: 12, marginBottom: 10 }}>
-              <span style={{ fontWeight: 500, marginRight: 8 }}>{c.field === 'platform_link' ? 'Profile link' : 'Roster rate (₹)'}</span>
-              <select aria-label={c.field === 'platform_link' ? 'Profile link source' : 'Rate source'} disabled={loading}
+              <span style={{ fontWeight: 500, marginRight: 8 }}>{({platform_link: 'Profile link', rate: 'Roster rate (₹)', followers: 'Followers', avg_views: 'Average views'})[c.field]}</span>
+              <select aria-label={({platform_link: 'Profile link source', rate: 'Rate source', followers: 'Followers source', avg_views: 'Average views source'})[c.field]} disabled={loading}
                 style={{ maxWidth: '100%', fontSize: 12, padding: '5px 8px' }}
                 value={c.resolved ? (c.selected === null ? 'skip' : JSON.stringify(c.selected)) : 'unresolved'}
                 onChange={e => chooseColumn(c.field, e.target.value)}>
                 <option value="unresolved">Choose column…</option>
-                <option value="skip">{c.field === 'platform_link' ? 'Skip profile field (rows need review)' : 'Skip rate field (preserve existing)'}</option>
+                <option value="skip">{c.field === 'platform_link' ? 'Skip profile field (rows need review)' : 'Skip field (preserve existing)'}</option>
                 {c.headers.map(h => <option key={h} value={JSON.stringify(h)}>{h}</option>)}
               </select>
               <div style={{ color: '#888', fontSize: 11, lineHeight: 1.5, marginTop: 4, overflowWrap: 'anywhere' }}>
@@ -184,7 +184,7 @@ export default function ImportPage() {
                   {preview.preview.map((row, i) => (
                     <tr key={i} style={{ borderBottom: '1px solid #f3f3f1' }}>
                       {previewKeys.map((k, j) => (
-                        <td key={j} style={{ padding: '7px 10px', color: '#444' }}>{row[k] || <span style={{ color: '#ddd' }}>—</span>}</td>
+                        <td key={j} style={{ padding: '7px 10px', color: '#444' }}>{(row[k] === '' ? null : row[k]) ?? <span style={{ color: '#ddd' }}>—</span>}</td>
                       ))}
                     </tr>
                   ))}
