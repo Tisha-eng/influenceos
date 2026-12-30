@@ -11,7 +11,7 @@ import toast from 'react-hot-toast';
 import { profileUrl } from '../lib/profileUrl.mjs';
 
 const CI_STATUSES = ['outreach', 'script_pending', 'script_approved', 'content_live', 'paid'];
-const EMPTY_ASSIGNMENT = { influencer_id: '', agreed_rate: '', content_type: 'reel', deliverable_count: 1, genre: '' };
+const EMPTY_ASSIGNMENT = { agreed_rate: '', content_type: 'reel', deliverable_count: 1, genre: '' };
 const CI_STATUS_LABELS = { outreach: 'Outreach', script_pending: 'Script Pending', script_approved: 'Script Approved', content_live: 'Live', paid: 'Paid' };
 
 export default function CampaignDetailPage() {
@@ -50,6 +50,7 @@ export default function CampaignDetailPage() {
   const [expanded, setExpanded] = useState(false);
   const [showAddInf, setShowAddInf] = useState(false);
   const [infSearch, setInfSearch] = useState('');
+  const [selectedCreator, setSelectedCreator] = useState(null);
   const [addForm, setAddForm] = useState(EMPTY_ASSIGNMENT);
   const [showAddTerm, setShowAddTerm] = useState(false);
   const [termForm, setTermForm] = useState({ package_name: '', term_label: '', percentage: '', due_date: '', amount: '', gst: '', due_amount: '', status: 'pending' });
@@ -80,14 +81,22 @@ export default function CampaignDetailPage() {
   const [importReport, setImportReport] = useState(null);
 
   const { data: camp, isLoading } = useQuery({ queryKey: ['campaign', id], queryFn: () => campApi.get(id) });
-  const { data: infResults } = useQuery({ queryKey: ['influencers-search', infSearch], queryFn: () => infApi.list({ search: infSearch, limit: 20 }), enabled: infSearch.length > 1 });
+  const { data: infResults } = useQuery({ queryKey: ['influencers-search', infSearch], queryFn: () => infApi.list({ search: infSearch, limit: 20 }), enabled: showAddInf && !selectedCreator && infSearch.trim().length > 1 });
 
+  const resetAddInfluencer = () => { setShowAddInf(false); setSelectedCreator(null); setAddForm(EMPTY_ASSIGNMENT); setInfSearch(''); };
   const addInfMut = useMutation({
     mutationFn: (data) => campApi.addInfluencer(id, data),
-    onSuccess: result => { refreshCampaigns(); setShowAddInf(false); setAddForm(EMPTY_ASSIGNMENT); setInfSearch('');
+    onSuccess: result => { refreshCampaigns(); resetAddInfluencer();
       toast.success(result.already_assigned ? 'Already assigned; payment history unchanged' : result.payment_created ? 'Influencer added; one pending payment recorded' : 'Influencer added; no payment obligation recorded'); },
     onError: e => toast.error(e),
   });
+
+  const dismissAddInfluencer = () => { if (!addInfMut.isPending) resetAddInfluencer(); };
+  const changeCreatorSearch = value => {
+    if (selectedCreator) setAddForm(EMPTY_ASSIGNMENT);
+    setSelectedCreator(null);
+    setInfSearch(value);
+  };
 
   const updateCIMut = useMutation({
     mutationFn: ({ ciId, data }) => campApi.updateInfluencer(id, ciId, data),
@@ -423,21 +432,30 @@ export default function CampaignDetailPage() {
       </Card>
 
       {showAddInf && (
-        <Modal title="Add Influencer to Campaign" onClose={() => setShowAddInf(false)}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <Modal title="Add Influencer to Campaign" onClose={dismissAddInfluencer}>
+          <fieldset disabled={addInfMut.isPending} style={{ display: 'flex', flexDirection: 'column', gap: 12, border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div>
-              <label style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 4 }}>Search Influencer</label>
-              <input value={infSearch} onChange={e => setInfSearch(e.target.value)} placeholder="Type name or handle…"
+              <label htmlFor="campaign-creator-search" style={{ fontSize: 11, fontWeight: 500, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 4 }}>Search Influencer</label>
+              <input id="campaign-creator-search" value={infSearch} onChange={e => changeCreatorSearch(e.target.value)} placeholder="Type name or domain…"
                 style={{ width: '100%', fontSize: 13, padding: '7px 10px', borderRadius: 7, border: '1px solid #d1d5db', fontFamily: 'inherit', boxSizing: 'border-box' }} />
-              {infResults?.data?.length > 0 && (
-                <div style={{ border: '1px solid #e8e8e6', borderRadius: 7, marginTop: 4, maxHeight: 160, overflow: 'auto' }}>
+              {selectedCreator ? (
+                <div role="status" style={{ border: '1px solid #c7d2fe', borderRadius: 7, marginTop: 6, padding: '8px 12px', background: '#eef2ff', fontSize: 13, overflowWrap: 'anywhere' }}>
+                  <div style={{ fontWeight: 600 }}>Selected: {selectedCreator.name}</div>
+                  <div style={{ fontSize: 12 }}>{[selectedCreator.platform, selectedCreator.domain].filter(Boolean).join(' · ') || 'Platform not recorded'}</div>
+                  <div style={{ fontSize: 12 }}>{selectedCreator.platform_link || 'No profile link recorded'}</div>
+                  <div style={{ color: '#687992', fontSize: 11, marginTop: 4 }}>Edit search to choose someone else; the assignment draft will reset.</div>
+                </div>
+              ) : infSearch.trim().length > 1 && infResults?.data?.length > 0 && (
+                <div style={{ border: '1px solid #e8e8e6', borderRadius: 7, marginTop: 4, maxHeight: 180, overflow: 'auto' }}>
                   {infResults.data.map(inf => (
-                    <div key={inf.id} onClick={() => { setAddForm(p => ({ ...p, influencer_id: inf.id })); setInfSearch(inf.name); }}
-                      style={{ padding: '8px 12px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid #f3f3f1', background: addForm.influencer_id === inf.id ? '#eef2ff' : '#fff' }}>
+                    <button type="button" key={inf.id} onClick={() => { setSelectedCreator(inf); setInfSearch(inf.name); }}
+                      style={{ display: 'block', textAlign: 'left', width: '100%', padding: '8px 12px', cursor: 'pointer', fontSize: 13, border: 0, borderBottom: '1px solid #f3f3f1', background: '#fff', overflowWrap: 'anywhere' }}>
                       <span style={{ fontWeight: 500 }}>{inf.name}</span>
-                      <span style={{ color: '#888', fontSize: 11, marginLeft: 8 }}>{inf.platform} · {inf.domain}</span>
-                    </div>
+                      <span style={{ color: '#687992', fontSize: 11, marginLeft: 8 }}>{[inf.platform, inf.domain].filter(Boolean).join(' · ')}</span>
+                      <span style={{ display: 'block', color: '#687992', fontSize: 11, marginTop: 2 }}>{inf.platform_link || 'No profile link recorded'}</span>
+                    </button>
                   ))}
+                  {infResults.total > infResults.data.length && <p style={{ fontSize: 11, margin: 8, color: '#687992' }}>Refine your search to see a more specific match.</p>}
                 </div>
               )}
             </div>
@@ -446,10 +464,10 @@ export default function CampaignDetailPage() {
             <Select label="Content Type" value={addForm.content_type} onChange={v => setAddForm(p => ({ ...p, content_type: v }))} options={['reel','post','story','video','short','mixed']} />
             <Input label="Deliverable Count" type="number" value={addForm.deliverable_count} onChange={v => setAddForm(p => ({ ...p, deliverable_count: v }))} />
             <Input label="Genre / Content Theme" value={addForm.genre} onChange={v => setAddForm(p => ({ ...p, genre: v }))} placeholder="Awareness, exam promo, etc." />
-          </div>
+          </fieldset>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-            <Btn onClick={() => setShowAddInf(false)}>Cancel</Btn>
-            <Btn variant="primary" onClick={() => addInfMut.mutate({ ...addForm, payment_amount_basis: 'assignment_total' })} disabled={!addForm.influencer_id || addInfMut.isPending}>
+            <Btn onClick={dismissAddInfluencer} disabled={addInfMut.isPending}>Cancel</Btn>
+            <Btn variant="primary" onClick={() => { if (selectedCreator && !addInfMut.isPending) addInfMut.mutate({ ...addForm, influencer_id: selectedCreator.id, payment_amount_basis: 'assignment_total' }); }} disabled={!selectedCreator || addInfMut.isPending}>
               {addInfMut.isPending ? 'Adding…' : 'Add to Campaign'}
             </Btn>
           </div>
