@@ -34,18 +34,19 @@ test('authenticated refresh and editor reject stale or unsafe writes',async t=>{
   process.env.JWT_SECRET='isolated-synthetic-test-secret';
   process.env.YOUTUBE_API_KEY='synthetic-key-not-a-real-key';
   const token=jwt.sign({id:'synthetic',role:'member'},process.env.JWT_SECRET);
-  let row={id:'r',name:'Fixture',platform:'YT',platform_link:link(A),followers:12000,avg_views:3100,notes:'original',edit_version:'1'};
-  let version=1,providerCalls=0,providerData=data(A,complete),paused=null,providerStarted=null;
+  let row={id:'r',name:'Fixture',platform:'YT',platform_link:link(A),followers:12000,avg_views:3100,youtube_channel_id:null,notes:'original',edit_version:'1'};
+  let version=1,providerCalls=0,providerData=data(A,complete),lastRequest=null,paused=null,providerStarted=null;
   let writes=0;
   const change=(values)=>{row={...row,...values,edit_version:String(++version)};};
   const db={query:async(sql,params)=>{
     if(sql.startsWith('SELECT *, xmin')) return {rows:[{...row}]};
     if(sql.startsWith('SELECT xmin'))return {rows:[{edit_version:row.edit_version}]};
-    if(sql.startsWith('UPDATE influencers SET followers=$1, avg_views=$2 WHERE')&&sql.includes('AND platform=$5')){
-      assert.match(sql,/xmin::text=\$4/);
-      assert.match(sql,/platform_link IS NOT DISTINCT FROM \$6/);
-      if(params[3]!==row.edit_version||params[4]!==row.platform||params[5]!==row.platform_link||params[6]!==row.followers||params[7]!==row.avg_views)return {rows:[]};
-      writes++;change({followers:params[0],avg_views:params[1]});return {rows:[{followers:row.followers,avg_views:row.avg_views}]};
+    if(sql.startsWith('UPDATE influencers SET followers=$1, avg_views=$2, youtube_channel_id=$3 WHERE')&&sql.includes('AND platform=$6')){
+      assert.match(sql,/xmin::text=\$5/);
+      assert.match(sql,/platform_link IS NOT DISTINCT FROM \$7/);
+      assert.match(sql,/youtube_channel_id IS NOT DISTINCT FROM \$10/);
+      if(params[4]!==row.edit_version||params[5]!==row.platform||params[6]!==row.platform_link||params[7]!==row.followers||params[8]!==row.avg_views||params[9]!==row.youtube_channel_id)return {rows:[]};
+      writes++;change({followers:params[0],avg_views:params[1],youtube_channel_id:params[2]});return {rows:[{followers:row.followers,avg_views:row.avg_views,youtube_channel_id:row.youtube_channel_id}]};
     }
     if(sql.startsWith('UPDATE influencers SET ')){
       assert.match(sql,/xmin::text=\$/);
@@ -59,7 +60,7 @@ test('authenticated refresh and editor reject stale or unsafe writes',async t=>{
   const oldLoad=Module._load;Module._load=function(name,parent,isMain){if(name==='../db'&&/\/routes\/influencers\.js$/.test(parent?.filename))return db;return oldLoad.call(this,name,parent,isMain);};
   const app=express();app.use(express.json());try{app.use('/api/influencers',require('./routes/influencers'));}finally{Module._load=oldLoad;}
   const originalFetch=global.fetch;global.fetch=async function(input,opts){
-    if(String(input).startsWith('https://www.googleapis.com/youtube/')){providerCalls++;if(paused){providerStarted?.();await paused;}return {ok:true,json:async()=>providerData};}
+    if(String(input).startsWith('https://www.googleapis.com/youtube/')){providerCalls++;lastRequest=new URL(input);if(paused){providerStarted?.();await paused;}return {ok:true,json:async()=>providerData};}
     return originalFetch(input,opts);
   };
   const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
@@ -68,14 +69,40 @@ test('authenticated refresh and editor reject stale or unsafe writes',async t=>{
   const refresh=()=>req('/refresh-stats',{method:'POST'});
   const edit=(changes,expected_version=row.edit_version,confirm_channel_change=false)=>req('',{method:'PUT',body:JSON.stringify({changes,expected_version,confirm_channel_change})});
   try{
-    await t.test('invalid evidence links never call provider; mutable handle resolves without writing',async()=>{
+    await t.test('invalid evidence never calls provider; schema prerequisite fails closed',async()=>{
       change({platform_link:'https://youtube.com/watch?v=abc'});assert.equal((await refresh()).status,400);assert.equal(providerCalls,0);
-      change({platform_link:'https://youtube.com/@fixture'});const x=await refresh();assert.equal(x.body.reason,'channel_review');assert.equal(x.body.channel_url,link(A));assert.equal(writes,0);
-      change({platform_link:link(A)});
+      change({platform_link:'https://youtube.com/@fixture'});delete row.youtube_channel_id;
+      assert.equal((await refresh()).status,503);assert.equal(providerCalls,0);assert.equal(writes,0);
+      change({youtube_channel_id:null});
+      providerData={items:[]};assert.equal((await refresh()).status,404);assert.equal(writes,0);
+      providerData={items:[...data(A,complete).items,...data(B,complete).items]};assert.equal((await refresh()).status,404);assert.equal(writes,0);
+      providerData=data(A,{...complete,subscriberCount:undefined});assert.equal((await refresh()).body.reason,'incomplete_statistics');assert.equal(row.youtube_channel_id,null);assert.equal(writes,0);
+    });
+    await t.test('official handle lookup binds automatically without changing the supplied link',async()=>{
+      const handle=row.platform_link;providerData=data(A,complete);
+      const x=await refresh();assert.equal(x.body.updated,true);assert.equal(x.body.youtube_channel_id,A);assert.equal(row.youtube_channel_id,A);assert.equal(row.platform_link,handle);assert.equal(lastRequest.searchParams.get('forHandle'),'@fixture');
+      const before=writes;providerData=data(B,{...complete,subscriberCount:'777'});
+      assert.equal((await refresh()).body.reason,'youtube_identity_mismatch');assert.equal(writes,before);assert.equal(row.followers,12000);assert.equal(row.youtube_channel_id,A);assert.equal(row.platform_link,handle);
+      providerData=data(A,{...complete,subscriberCount:'4321'});
+      assert.equal((await refresh()).body.updated,true);assert.equal(row.followers,4321);assert.equal(row.youtube_channel_id,A);
+      assert.equal((await edit({platform_link:'https://youtube.com/@Fixture/videos'})).status,200);assert.equal(row.youtube_channel_id,A);
+      assert.equal((await edit({youtube_channel_id:B})).status,400);assert.equal(row.youtube_channel_id,A);
+    });
+    await t.test('confirmed link change clears binding; legacy username then auto-binds',async()=>{
+      const legacy='https://www.youtube.com/user/FixtureLegacy';
+      assert.equal((await edit({platform_link:legacy})).status,409);assert.equal(row.youtube_channel_id,A);
+      assert.equal((await edit({platform_link:legacy},row.edit_version,true)).status,200);assert.equal(row.followers,null);assert.equal(row.avg_views,null);assert.equal(row.youtube_channel_id,null);
+      providerData=data(B,complete);
+      assert.equal((await refresh()).body.updated,true);assert.equal(lastRequest.searchParams.get('forUsername'),'fixturelegacy');assert.equal(row.youtube_channel_id,B);assert.equal(row.platform_link,legacy);
+      // Continue the direct channel-ID regression tests with a deliberate profile edit.
+      assert.equal((await edit({platform_link:link(A)},row.edit_version,true)).status,200);assert.equal(row.youtube_channel_id,null);
+      providerData=data(B,complete);assert.equal((await refresh()).status,404);assert.equal(row.youtube_channel_id,null);
+      providerData=data(A,complete);assert.equal((await refresh()).body.updated,true);assert.equal(lastRequest.searchParams.get('id'),A);
     });
     await t.test('provider partial response leaves saved values; explicit zero is valid',async()=>{
+      const before=writes;
       providerData=data(A,{...complete,subscriberCount:undefined});assert.equal((await refresh()).body.reason,'incomplete_statistics');assert.equal(row.followers,12000);
-      providerData=data(A,{...complete,hiddenSubscriberCount:true});assert.equal((await refresh()).body.reason,'incomplete_statistics');assert.equal(writes,0);
+      providerData=data(A,{...complete,hiddenSubscriberCount:true});assert.equal((await refresh()).body.reason,'incomplete_statistics');assert.equal(writes,before);assert.equal(row.youtube_channel_id,A);
       providerData=data(A,{...complete,subscriberCount:'0',viewCount:'0'});const r=await refresh();assert.equal(r.body.updated,true);assert.equal(row.followers,0);assert.equal(row.avg_views,0);
     });
     await t.test('delayed A response cannot overwrite edited B and B manual count',async()=>{
@@ -84,7 +111,7 @@ test('authenticated refresh and editor reject stale or unsafe writes',async t=>{
       const refreshing=refresh();await started;
       assert.equal((await edit({platform_link:link(B)},row.edit_version,true)).status,200);assert.equal(row.followers,null);
       assert.equal((await edit({followers:777},row.edit_version)).status,200);
-      release();const result=await refreshing;paused=null;assert.equal(result.status,409);assert.equal(row.followers,777);assert.equal(row.platform_link,link(B));
+      release();const result=await refreshing;paused=null;assert.equal(result.status,409);assert.equal(row.followers,777);assert.equal(row.platform_link,link(B));assert.equal(row.youtube_channel_id,null);
     });
     await t.test('replaced channel does not inherit A metrics; incomplete B writes nothing',async()=>{
       assert.equal((await edit({platform_link:link(A)},row.edit_version,true)).status,200);
@@ -95,7 +122,7 @@ test('authenticated refresh and editor reject stale or unsafe writes',async t=>{
       assert.equal(row.followers,null);assert.equal(row.avg_views,null);
       providerData=data(B,{...complete,hiddenSubscriberCount:true});
       assert.equal((await refresh()).body.reason,'incomplete_statistics');assert.equal(row.followers,null);
-      providerData=data(B,{...complete,subscriberCount:'500'});assert.equal((await refresh()).body.updated,true);assert.equal(row.followers,500);
+      providerData=data(B,{...complete,subscriberCount:'500'});assert.equal((await refresh()).body.updated,true);assert.equal(row.followers,500);assert.equal(row.youtube_channel_id,B);
     });
     await t.test('same-channel manual edit wins, stale notes cannot replay metrics, old client blocked',async()=>{
       const prior=row.edit_version;providerData=data(B,complete);
@@ -105,7 +132,8 @@ test('authenticated refresh and editor reject stale or unsafe writes',async t=>{
       release();assert.equal((await pending).status,409);paused=null;
       assert.equal((await edit({notes:'new'},prior)).status,409);assert.equal(row.followers,4321);
       const legacy=await req('',{method:'PUT',body:JSON.stringify({...row,followers:1})});assert.equal(legacy.status,409);
-      assert.equal((await edit({notes:'new'})).status,200);assert.equal(row.followers,4321);
+      assert.equal((await edit({notes:'new'})).status,200);assert.equal(row.followers,4321);assert.equal(row.youtube_channel_id,B);
+      assert.equal((await edit({platform:'Instagram',platform_link:'https://instagram.com/fixture'},row.edit_version,true)).status,200);assert.equal(row.youtube_channel_id,null);assert.equal(row.followers,null);
     });
   }finally{global.fetch=originalFetch;await new Promise(r=>server.close(r));delete process.env.YOUTUBE_API_KEY;}
 });
