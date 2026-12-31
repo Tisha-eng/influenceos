@@ -67,13 +67,23 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const f = req.body;
+    const metrics = {};
+    for (const key of ['followers', 'avg_views']) {
+      const raw = f[key];
+      if (raw === undefined || raw === null || raw === '') metrics[key] = null;
+      else {
+        const value = nonnegativeInteger(raw);
+        if (value === null || value > 2147483647) return res.status(400).json({ error: 'Enter a valid non-negative whole number for followers and average views.' });
+        metrics[key] = value;
+      }
+    }
     const result = await db.query(
       `INSERT INTO influencers (name, category, domain, platform, platform_link, followers, region,
         avg_views, rate, deliverables, phone_number, manager_phone, language, notes)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
        RETURNING *`,
-      [f.name, f.category, f.domain, f.platform, f.platform_link, f.followers||0, f.region,
-       f.avg_views||0, f.rate||0, f.deliverables, f.phone_number, f.manager_phone, f.language, f.notes]
+      [f.name, f.category, f.domain, f.platform, f.platform_link, metrics.followers, f.region,
+       metrics.avg_views, f.rate||0, f.deliverables, f.phone_number, f.manager_phone, f.language, f.notes]
     );
     await db.query(`INSERT INTO activity_log (user_id, entity_type, entity_id, action) VALUES ($1,'influencer',$2,'created')`,
       [req.user.id, result.rows[0].id]);

@@ -184,7 +184,21 @@ function noteSuggestion(v) {
   return match ? parseRate(match[1]) : null;
 }
 
-const SENSITIVE_FIELDS = new Set(['rate', 'platform_link']);
+// Metrics are nonnegative counts. Do not turn blank/unparseable values into zero.
+function parseMetric(v) {
+  if (typeof v !== 'string' && typeof v !== 'number') return null;
+  const match = String(v).trim().match(/^((?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?)\s*([KMB])?$/i);
+  if (!match) return null;
+  const [whole, fraction = ''] = match[1].replace(/,/g, '').split('.');
+  const factor = { K: 1000n, M: 1000000n, B: 1000000000n }[match[2]?.toUpperCase()] || 1n;
+  // Integer arithmetic avoids rounding a fractional count down to a false zero.
+  if (whole.length + fraction.length > 32) return null;
+  const numerator = BigInt(whole + fraction) * factor;
+  const denominator = 10n ** BigInt(fraction.length);
+  if (numerator % denominator !== 0n || numerator / denominator > 2147483647n) return null;
+  return Number(numerator / denominator);
+}
+const SENSITIVE_FIELDS = new Set(['rate', 'platform_link', 'followers', 'avg_views']);
 function prepareRows(raw, choices = {}) {
   const candidates = Object.create(null), mapped = Object.create(null);
   const unmapped = [], collisions = [], skipped = [];
@@ -238,7 +252,11 @@ function prepareRows(raw, choices = {}) {
           // platform are validated together after all source columns are mapped.
           f.platform_link = link;
         }
-      } else if (['followers', 'avg_views'].includes(field)) f[field] = parseNum(v);
+      } else if (['followers', 'avg_views'].includes(field)) {
+        const amount = parseMetric(v);
+        if (amount !== null) f[field] = amount;
+        else if (String(v ?? '').trim()) issue(number, 'metric_skipped', 'Invalid ' + (field === 'followers' ? 'follower count' : 'average views') + '; saved count will be preserved.');
+      }
       else if (field === 'platform') f.platform = normalizePlatform(v);
       else if (field === 'category') f.category = normalizeCategory(v);
       else f[field] = v;
@@ -279,9 +297,18 @@ const ROSTER_FIELDS = 'id,name,category,domain,platform,platform_link,followers,
 async function prepareIdentity(queryable, req, prepared, choices, raw) {
   const people = (await queryable.query('SELECT '+ROSTER_FIELDS+' FROM influencers')).rows;
   const plan = planRosterRows(prepared.rows,people);
-  const identity_summary={new:0,update:0,review:0}, identityIssues=[];
+  const identity_summary={new:0,update:0,review:0}, identityIssues=[], zero_overwrites=[];
   plan.forEach((decision,i)=>{
     identity_summary[decision.status]++;
+    if(decision.status==='update'){
+      for(const field of ['followers','avg_views']){
+        if(prepared.rows[i][field]===0 && decision.person[field]>0){
+          zero_overwrites.push({key:i+':'+field,index:i,row:raw[i].__rowNum__!==undefined?raw[i].__rowNum__+1:i+2,
+            field,previous:decision.person[field],name:decision.person.name,platform:decision.person.platform,
+            profile:decision.person.platform_link});
+        }
+      }
+    }
     if(decision.status==='review'){
       prepared.issue_counts.identity_review=(prepared.issue_counts.identity_review||0)+1;
       if(identityIssues.length<100)identityIssues.push({row:raw[i].__rowNum__!==undefined?raw[i].__rowNum__+1:i+2,code:'identity_review',message:decision.message});
@@ -291,8 +318,8 @@ async function prepareIdentity(queryable, req, prepared, choices, raw) {
   const preview_token=createHash('sha256')
     .update(req.file.buffer)
     .update(JSON.stringify(Object.entries(choices).sort(([a],[b])=>a.localeCompare(b))))
-    .update(JSON.stringify(plan)).digest('hex');
-  return {plan,identity_summary,preview_token};
+    .update(JSON.stringify(plan)).update(JSON.stringify(zero_overwrites)).digest('hex');
+  return {plan,identity_summary,preview_token,zero_overwrites};
 }
 
 // POST /api/import/preview — returns parsed rows and identity decisions without saving
@@ -304,9 +331,9 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const choices = readChoices(req);
     if (!choices) return res.status(400).json({ error: 'Invalid column selection' });
     const prepared=prepareRows(raw,choices);
-    const {plan,identity_summary,preview_token}=await prepareIdentity(db,req,prepared,choices,raw);
+    const {plan,identity_summary,preview_token,zero_overwrites}=await prepareIdentity(db,req,prepared,choices,raw);
     const { rows, ...mapping }=prepared;
-    res.json({ total_rows:raw.length,...mapping,identity_summary,preview_token,
+    res.json({ total_rows:raw.length,...mapping,identity_summary,preview_token,zero_overwrites,
       preview:rows.slice(0,5).map((row,i)=>({...row,identity_status:plan[i].status,
         identity_note:plan[i].status==='review'?plan[i].message:undefined})) });
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
@@ -323,7 +350,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
     if (!choices) return res.status(400).json({ error: 'Invalid column selection' });
     const prepared = prepareRows(raw, choices);
     if (prepared.collisions.some(c => !c.resolved))
-      return res.status(400).json({ error: 'Choose or skip each conflicting rate and profile-link column in preview before importing.' });
+      return res.status(400).json({ error: 'Choose or skip each conflicting source column in preview before importing.' });
     if(!/^[a-f0-9]{64}$/.test(req.body?.preview_token||''))
       return res.status(409).json({error:'Preview the file again before importing.'});
 
@@ -331,12 +358,35 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
     await client.query('BEGIN');
     // Same short-lived roster lock used by campaign import. No external calls.
     await client.query('LOCK TABLE influencers IN SHARE ROW EXCLUSIVE MODE');
-    const {plan,identity_summary,preview_token}=await prepareIdentity(client,req,prepared,choices,raw);
+    const {plan,identity_summary,preview_token,zero_overwrites}=await prepareIdentity(client,req,prepared,choices,raw);
     if(preview_token!==req.body.preview_token){
       await client.query('ROLLBACK');
       return res.status(409).json({error:'The file, profile matches, or saved values changed. Preview again.'});
     }
+    // The full-file review is separate from the first-five-row sample.
+    // Require an exact choice for every saved positive value becoming zero,
+    // even when the operator chooses to preserve it. Old clients cannot bypass it.
+    let zeroDecisions;
+    try { zeroDecisions=JSON.parse(req.body.zero_decisions ?? '{}'); } catch {}
+    const expectedKeys=new Set(zero_overwrites.map(item=>item.key));
+    if(!zeroDecisions || typeof zeroDecisions!=='object' || Array.isArray(zeroDecisions) ||
+       Object.keys(zeroDecisions).length!==expectedKeys.size ||
+       Object.entries(zeroDecisions).some(([key,choice])=>!expectedKeys.has(key)||!['preserve','replace'].includes(choice))){
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'Review every existing positive count that would be replaced by zero before importing.'});
+    }
+    let zero_replaced=0,zero_preserved=0;
+    for(const item of zero_overwrites){
+      if(zeroDecisions[item.key]==='preserve'){
+        prepared.rows[item.index][item.field]=null;
+        zero_preserved++;
+      }
+      // Actual successful replacement counts are recorded after the row writes.
+    }
     let inserted=0,updated=0,errors=[];
+    const approvedByIndex=new Map();
+    for(const item of zero_overwrites)if(zeroDecisions[item.key]==='replace')approvedByIndex.set(item.index,(approvedByIndex.get(item.index)||0)+1);
+
     for(let i=0;i<raw.length;i++){
       const f=prepared.rows[i],decision=plan[i], rowNumber=raw[i].__rowNum__!==undefined?raw[i].__rowNum__+1:i+2;
       if(decision.status==='review'){
@@ -351,9 +401,9 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
           await client.query(
             `UPDATE influencers SET category=COALESCE(NULLIF($1,''),category),
               domain=COALESCE(NULLIF($2,''),domain),
-              followers=COALESCE(NULLIF($3,0),followers),
+              followers=COALESCE($3,followers),
               region=COALESCE(NULLIF($4,''),region),
-              avg_views=COALESCE(NULLIF($5,0),avg_views),
+              avg_views=COALESCE($5,avg_views),
               rate=COALESCE(NULLIF($6,0),rate),
               deliverables=COALESCE(NULLIF($7,''),deliverables),
               phone_number=COALESCE(NULLIF($8,''),phone_number),
@@ -361,17 +411,18 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
               language=COALESCE(NULLIF($10,''),language),
               notes=COALESCE(NULLIF($11,''),notes)
              WHERE id=$12`,
-            [f.category||'',f.domain||'',f.followers||0,f.region||'',f.avg_views||0,
+            [f.category||'',f.domain||'',f.followers??null,f.region||'',f.avg_views??null,
              f.rate||0,f.deliverables||'',f.phone_number||'',f.manager_phone||'',
              f.language||'',f.notes||'',person.id]);
           updated++;
+          zero_replaced+=approvedByIndex.get(i)||0;
         }else{
           await client.query(
             `INSERT INTO influencers (name, category, domain, platform, platform_link, followers, region,
               avg_views, rate, deliverables, phone_number, manager_phone, language, notes)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
             [f.name,f.category||null,f.domain||null,profile.platform,profile.url,
-             f.followers||0,f.region||null,f.avg_views||0,f.rate??null,f.deliverables||null,
+             f.followers??null,f.region||null,f.avg_views??null,f.rate??null,f.deliverables||null,
              f.phone_number||null,f.manager_phone||null,f.language||null,f.notes||null]);
           inserted++;
         }
@@ -383,9 +434,9 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
       await client.query('RELEASE SAVEPOINT master_import_row');
     }
     if(inserted||updated)await client.query(`INSERT INTO activity_log (user_id, entity_type, action, changes) VALUES ($1,'influencer','imported',$2)`,
-      [req.user.id,JSON.stringify({inserted,updated,errors:errors.length})]);
+      [req.user.id,JSON.stringify({inserted,updated,errors:errors.length,zero_replaced,zero_preserved})]);
     await client.query('COMMIT');
-    res.json({inserted,updated,errors,total:raw.length,identity_summary,issues:prepared.issues,issue_counts:prepared.issue_counts,skipped_headers:prepared.skipped_headers});
+    res.json({inserted,updated,errors,zero_replaced,zero_preserved,total:raw.length,identity_summary,issues:prepared.issues,issue_counts:prepared.issue_counts,skipped_headers:prepared.skipped_headers});
   } catch(err){
     if(client)try{await client.query('ROLLBACK');}catch{}
     res.status(500).json({error:'Internal server error'});

@@ -9,6 +9,7 @@ export default function ImportPage() {
   const [preview, setPreview] = useState(null);
   const [result, setResult] = useState(null);
   const [mapping, setMapping] = useState({});
+  const [zeroDecisions, setZeroDecisions] = useState({});
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState(1); // 1: upload, 2: preview, 3: done
   const inputRef = useRef();
@@ -17,6 +18,7 @@ export default function ImportPage() {
     if (loading) return;
     setFile(f);
     setMapping({});
+    setZeroDecisions({});
     setLoading(true);
     try {
       const data = await importApi.preview(f);
@@ -38,6 +40,7 @@ export default function ImportPage() {
       const data = await importApi.preview(file, next);
       setPreview(data);
       setMapping(next);
+      setZeroDecisions({});
     } catch (e) {
       toast.error(typeof e === 'string' ? e : 'Failed to refresh preview');
     } finally { setLoading(false); }
@@ -46,7 +49,7 @@ export default function ImportPage() {
   const handleImport = async () => {
     setLoading(true);
     try {
-      const data = await importApi.importInfluencers(file, mapping, preview.preview_token);
+      const data = await importApi.importInfluencers(file, mapping, preview.preview_token, zeroDecisions);
       setResult(data);
       setStep(3);
       toast.success(`Imported ${data.inserted} new, updated ${data.updated}`);
@@ -61,6 +64,8 @@ export default function ImportPage() {
 
   const previewKeys = [...new Set((preview?.preview || []).flatMap(row => Object.keys(row)))];
   const hasUnresolved = preview?.collisions?.some(c => !c.resolved);
+  const zeroOverwrites = preview?.zero_overwrites || [];
+  const hasUnreviewedZero = zeroOverwrites.some(item => !zeroDecisions[item.key]);
   const eligible = (preview?.identity_summary?.new || 0) + (preview?.identity_summary?.update || 0);
   return (
     <div>
@@ -144,15 +149,15 @@ export default function ImportPage() {
 
           {preview.collisions?.length > 0 && <Card>
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Choose conflicting source columns</div>
-            <div style={{ fontSize: 12, color: '#777', marginBottom: 12 }}>Choose one source. Skipping the rate preserves existing rates; skipping the profile link means those rows need identity review. Other columns for that field will not be imported.</div>
+            <div style={{ fontSize: 12, color: '#777', marginBottom: 12 }}>Choose one source. Skipping a rate or metric preserves its existing value; skipping the profile link means those rows need identity review. Other columns for that field will not be imported.</div>
             {preview.collisions.map(c => <label key={c.field} style={{ display: 'block', fontSize: 12, marginBottom: 10 }}>
-              <span style={{ fontWeight: 500, marginRight: 8 }}>{c.field === 'platform_link' ? 'Profile link' : 'Roster rate (₹)'}</span>
-              <select aria-label={c.field === 'platform_link' ? 'Profile link source' : 'Rate source'} disabled={loading}
+              <span style={{ fontWeight: 500, marginRight: 8 }}>{({platform_link: 'Profile link', rate: 'Roster rate (₹)', followers: 'Followers', avg_views: 'Average views'})[c.field]}</span>
+              <select aria-label={({platform_link: 'Profile link source', rate: 'Rate source', followers: 'Followers source', avg_views: 'Average views source'})[c.field]} disabled={loading}
                 style={{ maxWidth: '100%', fontSize: 12, padding: '5px 8px' }}
                 value={c.resolved ? (c.selected === null ? 'skip' : JSON.stringify(c.selected)) : 'unresolved'}
                 onChange={e => chooseColumn(c.field, e.target.value)}>
                 <option value="unresolved">Choose column…</option>
-                <option value="skip">{c.field === 'platform_link' ? 'Skip profile field (rows need review)' : 'Skip rate field (preserve existing)'}</option>
+                <option value="skip">{c.field === 'platform_link' ? 'Skip profile field (rows need review)' : 'Skip field (preserve existing)'}</option>
                 {c.headers.map(h => <option key={h} value={JSON.stringify(h)}>{h}</option>)}
               </select>
               <div style={{ color: '#888', fontSize: 11, lineHeight: 1.5, marginTop: 4, overflowWrap: 'anywhere' }}>
@@ -169,6 +174,26 @@ export default function ImportPage() {
             </div>
           </Card>}
 
+          {zeroOverwrites.length > 0 && <Card>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Review existing counts changing to zero ({zeroOverwrites.length})</div>
+            <div style={{ fontSize: 12, color: '#92400e', marginBottom: 8 }}>A zero in your spreadsheet may mean an unknown count. Review every affected saved count across the full file, including rows outside the sample below. Choose to preserve the saved value or replace it with a genuine zero.</div>
+            <div style={{ maxHeight: 360, overflow: 'auto' }}>
+              {zeroOverwrites.map(item => {
+                const label = item.field === 'followers' ? 'Followers' : 'Average views';
+                return <label key={item.key} style={{ display: 'block', padding: '8px 0', borderBottom: '1px solid #eee', fontSize: 12 }}>
+                  <strong>Row {item.row}: {item.name} ({item.platform}) · {label}</strong>
+                  <div style={{ overflowWrap: 'anywhere', color: '#666', fontSize: 11 }}>{item.profile}</div>
+                  <div style={{ margin: '4px 0' }}>Saved: {item.previous.toLocaleString('en-IN')} → Spreadsheet: 0</div>
+                  <select aria-label={`Row ${item.row} ${item.name} ${label} zero review`} value={zeroDecisions[item.key] || ''} disabled={loading}
+                    onChange={e => setZeroDecisions(prev => ({...prev,[item.key]:e.target.value}))}>
+                    <option value="">Choose an action…</option>
+                    <option value="preserve">Keep saved count</option>
+                    <option value="replace">Replace with genuine zero</option>
+                  </select>
+                </label>;
+              })}
+            </div>
+          </Card>}
           <Card>
             <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 12 }}>Preview (first 5 rows)</div>
             <div style={{ overflow: 'auto' }}>
@@ -184,7 +209,7 @@ export default function ImportPage() {
                   {preview.preview.map((row, i) => (
                     <tr key={i} style={{ borderBottom: '1px solid #f3f3f1' }}>
                       {previewKeys.map((k, j) => (
-                        <td key={j} style={{ padding: '7px 10px', color: '#444' }}>{row[k] || <span style={{ color: '#ddd' }}>—</span>}</td>
+                        <td key={j} style={{ padding: '7px 10px', color: '#444' }}>{(row[k] === '' ? null : row[k]) ?? <span style={{ color: '#ddd' }}>—</span>}</td>
                       ))}
                     </tr>
                   ))}
@@ -195,8 +220,8 @@ export default function ImportPage() {
 
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
             <Btn onClick={reset} disabled={loading}>Start over</Btn>
-            <Btn disabled={loading} onClick={async () => { setLoading(true); try { setPreview(await importApi.preview(file, mapping)); } catch (e) { toast.error(typeof e === 'string' ? e : 'Failed to refresh preview'); } finally { setLoading(false); } }}>Refresh preview</Btn>
-            <Btn variant="primary" onClick={handleImport} disabled={loading || hasUnresolved || !preview.preview_token || !eligible}>
+            <Btn disabled={loading} onClick={async () => { setLoading(true); try { setPreview(await importApi.preview(file, mapping)); setZeroDecisions({}); } catch (e) { toast.error(typeof e === 'string' ? e : 'Failed to refresh preview'); } finally { setLoading(false); } }}>Refresh preview</Btn>
+            <Btn variant="primary" onClick={handleImport} disabled={loading || hasUnresolved || hasUnreviewedZero || !preview.preview_token || !eligible}>
               {loading ? 'Importing…' : `Import ${eligible} eligible rows`}
             </Btn>
           </div>
@@ -224,6 +249,7 @@ export default function ImportPage() {
             <div style={{ fontWeight: 500 }}>Validation notices ({Object.values(result.issue_counts || {}).reduce((sum, n) => sum + n, 0)})</div>
             <div style={{ maxHeight: 160, overflow: 'auto' }}>{result.issues.map((issue, i) => <div key={i}>Row {issue.row}: {issue.message}</div>)}</div>
           </div>}
+          {((result.zero_replaced || 0) + (result.zero_preserved || 0) > 0) && <div style={{fontSize:12,color:'#555',marginBottom:12}}>Reviewed zero changes: {result.zero_replaced || 0} replaced · {result.zero_preserved || 0} preserved</div>}
           {!!result.skipped_headers?.length && <div style={{ fontSize: 12, marginBottom: 14, color: '#777' }}>Columns not imported: {result.skipped_headers.join(', ')}</div>}
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
             <Btn onClick={reset}>Import Another File</Btn>

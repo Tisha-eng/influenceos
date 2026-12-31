@@ -80,7 +80,7 @@ export const payments = {
 export const dashboard = { get: () => api.get('/dashboard') };
 export const importApi = {
   preview: (file, mapping = {}) => { const fd = new FormData(); fd.append('file', file); fd.append('mapping', JSON.stringify(mapping)); return api.post('/import/preview', fd); },
-  importInfluencers: (file, mapping = {}, previewToken) => { const fd = new FormData(); fd.append('file', file); fd.append('mapping', JSON.stringify(mapping)); if (previewToken) fd.append('preview_token', previewToken); return api.post('/import/influencers', fd); },
+  importInfluencers: (file, mapping = {}, previewToken, zeroDecisions = {}) => { const fd = new FormData(); fd.append('file', file); fd.append('mapping', JSON.stringify(mapping)); if (previewToken) fd.append('preview_token', previewToken); fd.append('zero_decisions', JSON.stringify(zeroDecisions)); return api.post('/import/influencers', fd); },
 };
 
 export default api;
