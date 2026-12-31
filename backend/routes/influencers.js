@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const db = require('../db');
+const {mountInfluencerDeletion}=require('../influencerDeletion');
 const auth = require('../middleware/auth');
 const { youtubeProfile, lookupUrl, readChannel, changesYoutubeIdentity, nonnegativeInteger } = require('../youtubeRefresh');
 
@@ -150,13 +151,8 @@ router.put('/:id', async (req, res) => {
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
-// DELETE /api/influencers/:id
-router.delete('/:id', async (req, res) => {
-  try {
-    await db.query('DELETE FROM influencers WHERE id=$1', [req.params.id]);
-    res.json({ success: true });
-  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
-});
+// Permanent deletion requires a current administrator, reviewed impact and explicit confirmation.
+mountInfluencerDeletion(router,db);
 
 // GET /api/influencers/meta/domains
 router.get('/meta/domains', async (req, res) => {

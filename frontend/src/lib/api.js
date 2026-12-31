@@ -29,7 +29,8 @@ export const influencers = {
   get: (id) => api.get(`/influencers/${id}`),
   create: (data) => api.post('/influencers', data),
   update: (id, data) => api.put(`/influencers/${id}`, data),
-  delete: (id) => api.delete(`/influencers/${id}`),
+  deletionPreview: (id) => api.get(`/influencers/${id}/deletion-preview`),
+  delete: (id, confirmName, expectedToken, confirmRelatedHistory) => api.delete(`/influencers/${id}`, { data: {confirmName,expectedToken,confirmRelatedHistory} }),
   domains: () => api.get('/influencers/meta/domains'),
   refreshStats: (id, instagram_confirmation) => api.post(`/influencers/${id}/refresh-stats`, instagram_confirmation ? {instagram_confirmation} : {}),
 };
