@@ -293,7 +293,7 @@ function readRows(req) {
 // Match only against claimed profile addresses, not provider-verified identities.
 // Use the same plan for preview and commit. A changed profile or saved row
 // invalidates the preview rather than applying updates to stale data.
-const ROSTER_FIELDS = 'id,name,category,domain,platform,platform_link,followers,region,avg_views,rate,deliverables,phone_number,manager_phone,language,notes';
+const ROSTER_FIELDS = 'id,name,category,domain,platform,platform_link,followers,region,avg_views,instagram_account_id,instagram_followers_meta,instagram_views_meta,rate,deliverables,phone_number,manager_phone,language,notes';
 async function prepareIdentity(queryable, req, prepared, choices, raw) {
   const people = (await queryable.query('SELECT '+ROSTER_FIELDS+' FROM influencers')).rows;
   const plan = planRosterRows(prepared.rows,people);
@@ -402,8 +402,10 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
             `UPDATE influencers SET category=COALESCE(NULLIF($1,''),category),
               domain=COALESCE(NULLIF($2,''),domain),
               followers=COALESCE($3,followers),
+              instagram_followers_meta=CASE WHEN $3::integer IS NOT NULL THEN NULL ELSE instagram_followers_meta END,
               region=COALESCE(NULLIF($4,''),region),
               avg_views=COALESCE($5,avg_views),
+              instagram_views_meta=CASE WHEN $5::integer IS NOT NULL THEN NULL ELSE instagram_views_meta END,
               rate=COALESCE(NULLIF($6,0),rate),
               deliverables=COALESCE(NULLIF($7,''),deliverables),
               phone_number=COALESCE(NULLIF($8,''),phone_number),
