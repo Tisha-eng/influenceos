@@ -297,9 +297,18 @@ const ROSTER_FIELDS = 'id,name,category,domain,platform,platform_link,followers,
 async function prepareIdentity(queryable, req, prepared, choices, raw) {
   const people = (await queryable.query('SELECT '+ROSTER_FIELDS+' FROM influencers')).rows;
   const plan = planRosterRows(prepared.rows,people);
-  const identity_summary={new:0,update:0,review:0}, identityIssues=[];
+  const identity_summary={new:0,update:0,review:0}, identityIssues=[], zero_overwrites=[];
   plan.forEach((decision,i)=>{
     identity_summary[decision.status]++;
+    if(decision.status==='update'){
+      for(const field of ['followers','avg_views']){
+        if(prepared.rows[i][field]===0 && decision.person[field]>0){
+          zero_overwrites.push({key:i+':'+field,index:i,row:raw[i].__rowNum__!==undefined?raw[i].__rowNum__+1:i+2,
+            field,previous:decision.person[field],name:decision.person.name,platform:decision.person.platform,
+            profile:decision.person.platform_link});
+        }
+      }
+    }
     if(decision.status==='review'){
       prepared.issue_counts.identity_review=(prepared.issue_counts.identity_review||0)+1;
       if(identityIssues.length<100)identityIssues.push({row:raw[i].__rowNum__!==undefined?raw[i].__rowNum__+1:i+2,code:'identity_review',message:decision.message});
@@ -309,8 +318,8 @@ async function prepareIdentity(queryable, req, prepared, choices, raw) {
   const preview_token=createHash('sha256')
     .update(req.file.buffer)
     .update(JSON.stringify(Object.entries(choices).sort(([a],[b])=>a.localeCompare(b))))
-    .update(JSON.stringify(plan)).digest('hex');
-  return {plan,identity_summary,preview_token};
+    .update(JSON.stringify(plan)).update(JSON.stringify(zero_overwrites)).digest('hex');
+  return {plan,identity_summary,preview_token,zero_overwrites};
 }
 
 // POST /api/import/preview — returns parsed rows and identity decisions without saving
@@ -322,9 +331,9 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const choices = readChoices(req);
     if (!choices) return res.status(400).json({ error: 'Invalid column selection' });
     const prepared=prepareRows(raw,choices);
-    const {plan,identity_summary,preview_token}=await prepareIdentity(db,req,prepared,choices,raw);
+    const {plan,identity_summary,preview_token,zero_overwrites}=await prepareIdentity(db,req,prepared,choices,raw);
     const { rows, ...mapping }=prepared;
-    res.json({ total_rows:raw.length,...mapping,identity_summary,preview_token,
+    res.json({ total_rows:raw.length,...mapping,identity_summary,preview_token,zero_overwrites,
       preview:rows.slice(0,5).map((row,i)=>({...row,identity_status:plan[i].status,
         identity_note:plan[i].status==='review'?plan[i].message:undefined})) });
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
@@ -341,7 +350,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
     if (!choices) return res.status(400).json({ error: 'Invalid column selection' });
     const prepared = prepareRows(raw, choices);
     if (prepared.collisions.some(c => !c.resolved))
-      return res.status(400).json({ error: 'Choose or skip each conflicting rate and profile-link column in preview before importing.' });
+      return res.status(400).json({ error: 'Choose or skip each conflicting source column in preview before importing.' });
     if(!/^[a-f0-9]{64}$/.test(req.body?.preview_token||''))
       return res.status(409).json({error:'Preview the file again before importing.'});
 
@@ -349,12 +358,35 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
     await client.query('BEGIN');
     // Same short-lived roster lock used by campaign import. No external calls.
     await client.query('LOCK TABLE influencers IN SHARE ROW EXCLUSIVE MODE');
-    const {plan,identity_summary,preview_token}=await prepareIdentity(client,req,prepared,choices,raw);
+    const {plan,identity_summary,preview_token,zero_overwrites}=await prepareIdentity(client,req,prepared,choices,raw);
     if(preview_token!==req.body.preview_token){
       await client.query('ROLLBACK');
       return res.status(409).json({error:'The file, profile matches, or saved values changed. Preview again.'});
     }
+    // The full-file review is separate from the first-five-row sample.
+    // Require an exact choice for every saved positive value becoming zero,
+    // even when the operator chooses to preserve it. Old clients cannot bypass it.
+    let zeroDecisions;
+    try { zeroDecisions=JSON.parse(req.body.zero_decisions ?? '{}'); } catch {}
+    const expectedKeys=new Set(zero_overwrites.map(item=>item.key));
+    if(!zeroDecisions || typeof zeroDecisions!=='object' || Array.isArray(zeroDecisions) ||
+       Object.keys(zeroDecisions).length!==expectedKeys.size ||
+       Object.entries(zeroDecisions).some(([key,choice])=>!expectedKeys.has(key)||!['preserve','replace'].includes(choice))){
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'Review every existing positive count that would be replaced by zero before importing.'});
+    }
+    let zero_replaced=0,zero_preserved=0;
+    for(const item of zero_overwrites){
+      if(zeroDecisions[item.key]==='preserve'){
+        prepared.rows[item.index][item.field]=null;
+        zero_preserved++;
+      }
+      // Actual successful replacement counts are recorded after the row writes.
+    }
     let inserted=0,updated=0,errors=[];
+    const approvedByIndex=new Map();
+    for(const item of zero_overwrites)if(zeroDecisions[item.key]==='replace')approvedByIndex.set(item.index,(approvedByIndex.get(item.index)||0)+1);
+
     for(let i=0;i<raw.length;i++){
       const f=prepared.rows[i],decision=plan[i], rowNumber=raw[i].__rowNum__!==undefined?raw[i].__rowNum__+1:i+2;
       if(decision.status==='review'){
@@ -383,6 +415,7 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
              f.rate||0,f.deliverables||'',f.phone_number||'',f.manager_phone||'',
              f.language||'',f.notes||'',person.id]);
           updated++;
+          zero_replaced+=approvedByIndex.get(i)||0;
         }else{
           await client.query(
             `INSERT INTO influencers (name, category, domain, platform, platform_link, followers, region,
@@ -401,9 +434,9 @@ router.post('/influencers', upload.single('file'), async (req, res) => {
       await client.query('RELEASE SAVEPOINT master_import_row');
     }
     if(inserted||updated)await client.query(`INSERT INTO activity_log (user_id, entity_type, action, changes) VALUES ($1,'influencer','imported',$2)`,
-      [req.user.id,JSON.stringify({inserted,updated,errors:errors.length})]);
+      [req.user.id,JSON.stringify({inserted,updated,errors:errors.length,zero_replaced,zero_preserved})]);
     await client.query('COMMIT');
-    res.json({inserted,updated,errors,total:raw.length,identity_summary,issues:prepared.issues,issue_counts:prepared.issue_counts,skipped_headers:prepared.skipped_headers});
+    res.json({inserted,updated,errors,zero_replaced,zero_preserved,total:raw.length,identity_summary,issues:prepared.issues,issue_counts:prepared.issue_counts,skipped_headers:prepared.skipped_headers});
   } catch(err){
     if(client)try{await client.query('ROLLBACK');}catch{}
     res.status(500).json({error:'Internal server error'});

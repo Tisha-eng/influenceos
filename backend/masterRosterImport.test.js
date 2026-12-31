@@ -68,17 +68,18 @@ test('master roster HTTP preview/commit guards identity, source mapping and rate
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'Synthetic');
     return XLSX.write(wb,{type:'buffer',bookType:format});
   }
-  async function call(path,bytes,choices={},preview_token){
+  async function call(path,bytes,choices={},preview_token,zero_decisions){
     const form=new FormData();form.append('file',new Blob([bytes]),'synthetic.xlsx');
     form.append('mapping',JSON.stringify(choices));
     if(preview_token)form.append('preview_token',preview_token);
+    if(zero_decisions!==undefined)form.append('zero_decisions',JSON.stringify(zero_decisions));
     const response=await fetch(origin+'/api/import/'+path,{method:'POST',headers:{Authorization:'Bearer '+token},body:form});
     return {status:response.status,body:await response.json()};
   }
-  async function run(rows,choices={},format='csv'){
+  async function run(rows,choices={},format='csv',zero_decisions){
     const bytes=buffer(rows,format);const p=await call('preview',bytes,choices);
     assert.equal(p.status,200);
-    const c=await call('influencers',bytes,choices,p.body.preview_token);
+    const c=await call('influencers',bytes,choices,p.body.preview_token,zero_decisions);
     return {p:p.body,c:c.body,status:c.status,bytes};
   }
   const updates=()=>writes.filter(x=>x.sql.startsWith('UPDATE influencers'));
@@ -116,10 +117,30 @@ test('master roster HTTP preview/commit guards identity, source mapping and rate
       assert.equal(c.inserted,6);
       assert.deepEqual(inserts().map(w=>[w.params[5],w.params[7]]),[[null,null],[0,0],[null,null],[1001,120000],[null,null],[null,null]]);
       writes.length=0;people=rows.slice(1).map(r=>({id:r[0],name:r[0],platform:r[1],platform_link:r[2],followers:15,avg_views:20}));
-      ({c}=await run(rows,{},'xlsx'));
+      ({c}=await run(rows,{},'xlsx',{'1:followers':'replace','1:avg_views':'replace'}));
       assert.equal(c.updated,6);
       assert.deepEqual(updates().map(w=>[w.params[2],w.params[4]]),[[null,null],[0,0],[null,null],[1001,120000],[null,null],[null,null]]);
       assert(updates().every(w=>w.sql.includes('followers=COALESCE($3,followers)')&&w.sql.includes('avg_views=COALESCE($5,avg_views)')));
+    });
+    await t.test('zero overwrite review covers rows beyond the sample and rejects missing, forged or stale decisions',async()=>{
+      writes.length=0;people=[{id:'target',name:'Target',platform:'Instagram',platform_link:'https://instagram.com/target',followers:500,avg_views:100}];
+      let rows=[['Name','SM Link','Followers','Average Views'],...Array.from({length:5},(_,i)=>['New'+i,'https://instagram.com/new'+i,'','']),['Target','https://instagram.com/target',0,0]];
+      const bytes=buffer(rows,'xlsx');let p=await call('preview',bytes);
+      assert.equal(p.status,200);assert.equal(p.body.preview.length,5);
+      assert.deepEqual(p.body.zero_overwrites.map(item=>[item.row,item.key,item.previous]),[[7,'5:followers',500],[7,'5:avg_views',100]]);
+      for(const decisions of [undefined,{}, {'5:followers':'replace'}, {'5:followers':'replace','5:avg_views':'nonsense'}, {'5:followers':'replace','forged':'preserve'}]){
+        assert.equal((await call('influencers',bytes,{},p.body.preview_token,decisions)).status,409);
+        assert.equal(writes.length,0);
+      }
+      const choices={'5:followers':'preserve','5:avg_views':'replace'};
+      people[0].avg_views=101;
+      assert.equal((await call('influencers',bytes,{},p.body.preview_token,choices)).status,409);
+      assert.equal(writes.length,0);
+      p=await call('preview',bytes);
+      const c=await call('influencers',bytes,{},p.body.preview_token,choices);
+      assert.equal(c.status,200);assert.equal(c.body.zero_replaced,1);assert.equal(c.body.zero_preserved,1);
+      assert.equal(c.body.inserted,5);assert.equal(c.body.updated,1);
+      assert.deepEqual([updates()[0].params[2],updates()[0].params[4]],[null,0]);
     });
     await t.test('conflicting metric source columns require explicit selection; preview retains zero',async()=>{
       writes.length=0;people=[];
