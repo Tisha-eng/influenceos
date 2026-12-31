@@ -86,3 +86,5 @@ test('preview snapshot protects only overwritten fields and exact file, campaign
   assert.notEqual(token(a),token(a,'file','Other'));
   assert.notEqual(token(a),token(a,'file','Plan','Other'));
 });
+
+test('archive is recognized in campaign previews and commit, never recreated',async()=>{const people=[{id:'a',name:'Asha',platform:'Instagram',platform_link:'https://instagram.com/asha',archived_at:'2026-12-31'}];const rows=[{Name:'Asha','SM Link':'https://instagram.com/asha','Platform':'IG',source:'A2',__rowNum__:1}];const p=previewRows(people,rows);assert.equal(p[0].status,'review');assert.match(p[0].message,/archived/); const writes=[];const client={query:async(sql)=>{if(sql.startsWith('SELECT'))return {rows:people};if(sql.startsWith('INSERT'))writes.push(sql);}};const result=await importRows(client,'campaign',rows,false,new Map([['A2','a']]));assert.equal(result.skipped,1);assert.deepEqual(writes,[]);});

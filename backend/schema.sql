@@ -40,6 +40,7 @@ CREATE TABLE influencers (
   instagram_account_id TEXT,
   instagram_followers_meta JSONB,
   instagram_views_meta JSONB,
+  archived_at TIMESTAMPTZ,
   rate INTEGER DEFAULT 0,
   deliverables TEXT,
   phone_number VARCHAR(50),

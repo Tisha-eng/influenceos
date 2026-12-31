@@ -293,7 +293,7 @@ function readRows(req) {
 // Match only against claimed profile addresses, not provider-verified identities.
 // Use the same plan for preview and commit. A changed profile or saved row
 // invalidates the preview rather than applying updates to stale data.
-const ROSTER_FIELDS = 'id,name,category,domain,platform,platform_link,followers,region,avg_views,instagram_account_id,instagram_followers_meta,instagram_views_meta,rate,deliverables,phone_number,manager_phone,language,notes';
+const ROSTER_FIELDS = 'id,name,category,domain,platform,platform_link,followers,region,avg_views,instagram_account_id,instagram_followers_meta,instagram_views_meta,archived_at,rate,deliverables,phone_number,manager_phone,language,notes';
 async function prepareIdentity(queryable, req, prepared, choices, raw) {
   const people = (await queryable.query('SELECT '+ROSTER_FIELDS+' FROM influencers')).rows;
   const plan = planRosterRows(prepared.rows,people);

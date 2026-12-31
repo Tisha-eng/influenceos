@@ -8,7 +8,7 @@ router.get('/', async (req, res) => {
   try {
     const [inf, camp, pay, overdue] = await Promise.all([
       db.query(`SELECT COUNT(*) as total,
-                COUNT(DISTINCT name) as unique_people FROM influencers`),
+                COUNT(DISTINCT name) as unique_people FROM influencers WHERE archived_at IS NULL`),
       // Counts, active summary rows, and active-assignment status counts share one statement snapshot.
       db.query(`WITH active_summary AS (
           SELECT c.id, c.name, c.status, c.end_date, c.budget_total, c.budget_spent,

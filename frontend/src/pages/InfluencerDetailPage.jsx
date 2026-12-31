@@ -37,6 +37,11 @@ export default function InfluencerDetailPage() {
     onError: (e) => { qc.invalidateQueries({queryKey:['influencer', id]}); toast.error(e); },
   });
 
+  const archiveMut=useMutation({
+    mutationFn: ({archived,version})=>infApi.setArchived(id,archived,version),
+    onSuccess: updated=>{qc.setQueryData(['influencer',id],prev=>({...prev,...updated}));setRefreshNotice(null);qc.invalidateQueries({queryKey:['influencer',id]});qc.invalidateQueries({queryKey:['influencers']});qc.invalidateQueries({queryKey:['influencers-search']});qc.invalidateQueries({queryKey:['dashboard']});toast.success(updated.archived_at?'Influencer archived':'Influencer restored');},
+    onError: e=>{qc.invalidateQueries({queryKey:['influencer',id]});toast.error(typeof e==='string'?e:'Unable to change archive state');},
+  });
   const refreshMut = useMutation({
     mutationFn: (confirmation) => infApi.refreshStats(id,confirmation),
     onSuccess: (data) => {
@@ -90,10 +95,11 @@ export default function InfluencerDetailPage() {
           </div>
           <div>
             <h1 style={{ fontSize: 22, fontWeight: 600, margin: 0 }}>{inf.name}</h1>
-            <div style={{ fontSize: 13, color: '#888', marginTop: 2 }}>{inf.platform} {inf.domain && `· ${inf.domain}`}</div>
+            <div style={{ fontSize: 13, color: '#888', marginTop: 2 }}>{inf.platform} {inf.domain && `· ${inf.domain}`} {inf.archived_at && <Badge label="Archived" color="gray" />}</div>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {!editing && <Btn disabled={archiveMut.isPending||refreshMut.isPending||updateMut.isPending} onClick={()=>{const archived=!inf.archived_at;if(!archived||window.confirm('Remove this influencer from the active pool? Campaign and payment history will be preserved. You can restore the profile later.'))archiveMut.mutate({archived,version:inf.edit_version});}}>{archiveMut.isPending?'Saving…':inf.archived_at?'Restore to pool':'Archive'}</Btn>}
           {(inf.platform === 'YT' || inf.platform === 'Instagram') && !editing && (
             <Btn onClick={() => refreshMut.mutate()} disabled={refreshMut.isPending || updateMut.isPending}
               title={inf.platform === 'Instagram' ? 'Refresh public professional Instagram statistics via Meta (verified app owner only during pilot)' : 'Fetch latest stats from YouTube'}>

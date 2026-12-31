@@ -18,12 +18,13 @@ export default function InfluencersPage() {
   const [category, setCategory] = useState('');
   const [platform, setPlatform] = useState('');
   const [sort, setSort] = useState('created_at');
+  const [archive, setArchive] = useState('active');
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['influencers', search, category, platform, sort],
-    queryFn: () => infApi.list({ search, category, platform, sort, limit: 100 }),
+    queryKey: ['influencers', search, category, platform, sort, archive],
+    queryFn: () => infApi.list({ search, category, platform, sort, archive, limit: 100 }),
     keepPreviousData: true,
   });
 
@@ -42,7 +43,7 @@ export default function InfluencersPage() {
     <div>
       <PageHeader
         title="Influencers"
-        subtitle={data ? `${data.total} total` : ''}
+        subtitle={data ? `${data.total} ${archive==='archived'?'archived':'active'}` : ''}
         action={<div style={{ display: 'flex', gap: 8 }}>
           <Btn onClick={() => navigate('/import')}><Upload size={14} /> Import CSV</Btn>
           <Btn variant="primary" onClick={() => setShowForm(true)}><Plus size={14} /> Add Influencer</Btn>
@@ -63,6 +64,10 @@ export default function InfluencersPage() {
         <select value={platform} onChange={e => setPlatform(e.target.value)} style={selStyle}>
           <option value="">All platforms</option>
           {PLATFORMS.map(p => <option key={p} value={p}>{p}</option>)}
+        </select>
+        <select aria-label="Influencer pool status" value={archive} onChange={e => setArchive(e.target.value)} style={selStyle}>
+          <option value="active">Active pool</option>
+          <option value="archived">Archived</option>
         </select>
         <select value={sort} onChange={e => setSort(e.target.value)} style={selStyle}>
           <option value="created_at">Sort: Newest</option>
@@ -85,7 +90,7 @@ export default function InfluencersPage() {
           </thead>
           <tbody>
             {isLoading && <tr><td colSpan={8} style={{ padding: 32, textAlign: 'center', color: '#aaa' }}>Loading…</td></tr>}
-            {!isLoading && !data?.data?.length && <tr><td colSpan={8} style={{ padding: 32, textAlign: 'center', color: '#aaa' }}>No influencers found. Add one or import from CSV.</td></tr>}
+            {!isLoading && !data?.data?.length && <tr><td colSpan={8} style={{ padding: 32, textAlign: 'center', color: '#aaa' }}>{archive==='archived'?'No archived influencers found.':'No influencers found. Add one or import from CSV.'}</td></tr>}
             {data?.data?.map((inf, i) => {
               const { bg, initials } = av(inf.name, i);
               return (

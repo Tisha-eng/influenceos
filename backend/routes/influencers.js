@@ -25,7 +25,9 @@ router.use(auth);
 router.get('/', async (req, res) => {
   try {
     const { search, category, platform, region, sort = 'created_at', order = 'desc', page = 1, limit = 50 } = req.query;
-    const conditions = [];
+    const archive = req.query.archive || 'active';
+    if(!['active','archived'].includes(archive))return res.status(400).json({error:'Choose active or archived profiles.'});
+    const conditions = [archive==='archived'?'archived_at IS NOT NULL':'archived_at IS NULL'];
     const params = [];
     let p = 1;
 
@@ -150,17 +152,35 @@ router.put('/:id', async (req, res) => {
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
-// DELETE /api/influencers/:id
-router.delete('/:id', async (req, res) => {
-  try {
-    await db.query('DELETE FROM influencers WHERE id=$1', [req.params.id]);
-    res.json({ success: true });
-  } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
+// PATCH /api/influencers/:id/archive — reversible roster removal, never deletes historical rows.
+router.patch('/:id/archive', async (req,res) => {
+  const { archived, expected_version }=req.body||{};
+  if(typeof archived!=='boolean'||typeof expected_version!=='string'||!/^\d+$/.test(expected_version))
+    return res.status(400).json({error:'Refresh this profile and choose Archive or Restore.'});
+  let client;
+  try{
+    client=await db.getClient();
+    await client.query('BEGIN');
+    const current=(await client.query('SELECT id,archived_at,xmin::text AS edit_version FROM influencers WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];
+    if(!current){await client.query('ROLLBACK');return res.status(404).json({error:'Influencer not found.'});}
+    if(current.edit_version!==expected_version){await client.query('ROLLBACK');return res.status(409).json({error:'This profile changed. Reload before archiving or restoring.'});}
+    let saved=current;
+    if(Boolean(current.archived_at)!==archived){
+      saved=(await client.query('UPDATE influencers SET archived_at=CASE WHEN $1::boolean THEN NOW() ELSE NULL END WHERE id=$2 RETURNING id,archived_at,xmin::text AS edit_version',[archived,req.params.id])).rows[0];
+      await client.query("INSERT INTO activity_log (user_id,entity_type,entity_id,action,changes) VALUES ($1,'influencer',$2,$3,$4)",[req.user.id,req.params.id,archived?'archived':'restored',JSON.stringify({archived})]);
+    }
+    await client.query('COMMIT');
+    return res.json(saved);
+  }catch(err){if(client)try{await client.query('ROLLBACK');}catch{}return res.status(500).json({error:'Unable to change archive state.'});}
+  finally{client?.release();}
 });
+
+// Old clients must not cascade-delete campaign or payment history.
+router.delete('/:id', (_req,res)=>res.status(405).json({error:'Permanent deletion is unavailable. Archive the influencer to remove them from the active pool without losing history.'}));
 
 // GET /api/influencers/meta/domains
 router.get('/meta/domains', async (req, res) => {
-  const result = await db.query(`SELECT DISTINCT domain FROM influencers WHERE domain IS NOT NULL ORDER BY domain`);
+  const result = await db.query(`SELECT DISTINCT domain FROM influencers WHERE domain IS NOT NULL AND archived_at IS NULL ORDER BY domain`);
   res.json(result.rows.map(r => r.domain));
 });
 

@@ -210,3 +210,5 @@ test('master roster HTTP preview/commit guards identity, source mapping and rate
     if(originalSecret===undefined)delete process.env.JWT_SECRET;else process.env.JWT_SECRET=originalSecret;
   }
 });
+
+test('archived roster identity cannot be recreated or silently restored by import',()=>{const people=[{id:'archive',name:'Creator',platform:'Instagram',platform_link:'https://instagram.com/creator',archived_at:'2026-12-31'}];const result=planRosterRows([{name:'Creator',platform:'Instagram',platform_link:'@creator'}],people);assert.equal(result[0].status,'review');assert.match(result[0].message,/archived/);});

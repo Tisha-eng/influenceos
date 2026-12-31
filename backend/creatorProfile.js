@@ -82,6 +82,7 @@ function planRosterRows(rows,people) {
     if(matches.length===1){
       const {person,valid}=matches[0];
       if(!valid)return review('Saved profile and platform conflict; confirm identity manually.');
+      if(person.archived_at)return review('This influencer is archived. Restore the existing profile before importing.');
       if(nameKey(person.name)!==nameKey(row.name))return review('Profile matches a different saved name; confirm identity manually.');
       return {status:'update',profile,person};
     }

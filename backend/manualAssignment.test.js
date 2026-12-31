@@ -32,7 +32,7 @@ function scenario(existing=null,payments=[],options={}) {
         snapshot=structuredClone(state);
         return {rows:[{id:campaign}]};
       }
-      if(sql.startsWith('SELECT id FROM influencers'))return {rows:[{id:creator}]};
+      if(sql.startsWith('SELECT id, archived_at FROM influencers')){assert.match(sql,/FOR SHARE/);return {rows:[{id:creator,archived_at:options.archived?'2026-12-31':null}]};}
       if(sql.startsWith('INSERT INTO campaign_influencers')) {
         if(state.assignment)return {rows:[]};
         state.assignment={id:'assignment',campaign_id:args[0],influencer_id:args[1],agreed_rate:args[2],content_type:args[3],deliverable_count:args[4],genre:args[5],notes:args[6]};
@@ -115,3 +115,5 @@ test('payment or audit insertion failure rolls back the assignment and payment',
     assert.equal(state.activities.length,0);
   }
 });
+
+test('archived creators cannot be newly assigned or billed',async()=>{ const client={query:async(sql)=>{ if(sql.startsWith('SELECT id FROM campaigns'))return {rows:[{id:campaign}]};if(sql.startsWith('SELECT id, archived_at FROM influencers'))return {rows:[{id:creator,archived_at:'2026-12-31'}]};throw Error('Unexpected write to '+sql);}};const result=await addManualAssignment(client,campaign,actor,{influencer_id:creator});assert.equal(result.status,409);assert.match(result.error,/archived/i);});

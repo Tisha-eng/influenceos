@@ -147,6 +147,7 @@ function resolveProfile(people,{name,platform,link}) {
   if(linked.length>1) throw new ImportValidationError('Multiple saved profiles claim this link; review the roster');
   if(linked.length===1){
     if(!claimedAddress(linked[0].platform_link,linked[0].platform)) throw new ImportValidationError('Saved profile conflicts with its platform; review the roster');
+    if(linked[0].archived_at) throw new ImportValidationError('This influencer is archived. Restore the profile before importing a new assignment.');
     return linked[0];
   }
   if(!name) throw new ImportValidationError('New profile needs Name, Platform and SM Link');
@@ -192,7 +193,7 @@ function attachPreviewTokens(preview,assignments,file,plan,campaign) {
 }
 
 async function importRows(client,campaign,rows,date1904,approved=new Map()) {
-  const people=(await client.query('SELECT id,name,platform,platform_link FROM influencers')).rows;
+  const people=(await client.query('SELECT id,name,platform,platform_link,archived_at FROM influencers')).rows;
   const result={added:0,updated:0,skipped:0,errors:[]};
   const seen=new Set();
   for (const row of rows) {

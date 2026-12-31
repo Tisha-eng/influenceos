@@ -50,8 +50,9 @@ function matchesAssignment(existing, input) {
 async function addManualAssignment(client, campaignId, actorId, input) {
   const campaign = await client.query('SELECT id FROM campaigns WHERE id=$1 FOR UPDATE', [campaignId]);
   if (!campaign.rows.length) return { status:404, error:'Campaign not found.' };
-  const creator = await client.query('SELECT id FROM influencers WHERE id=$1', [input.influencer_id]);
+  const creator = await client.query('SELECT id, archived_at FROM influencers WHERE id=$1 FOR SHARE', [input.influencer_id]);
   if (!creator.rows.length) return { status:404, error:'Influencer not found.' };
+  if(creator.rows[0].archived_at) return { status:409,error:'This influencer is archived. Restore the profile before adding a new assignment.' };
   const values = [campaignId,input.influencer_id,input.agreed_rate,input.content_type,input.deliverable_count,input.genre,input.notes];
   const inserted = await client.query(
     `INSERT INTO campaign_influencers (campaign_id,influencer_id,agreed_rate,content_type,deliverable_count,genre,notes)

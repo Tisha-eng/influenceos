@@ -294,7 +294,7 @@ router.post('/:id/influencers/bulk/:action', upload.single('file'), async (req,r
       await client.query('ROLLBACK');
       return res.status(404).json({error:'Campaign not found'});
     }
-    const people=(await client.query('SELECT id,name,platform,platform_link FROM influencers')).rows;
+    const people=(await client.query('SELECT id,name,platform,platform_link,archived_at FROM influencers')).rows;
     const assigned=(await client.query('SELECT id,influencer_id,status,genre,utm_link,live_url,live_date,comments,notes,content_type,deliverable_count,agreed_rate FROM campaign_influencers WHERE campaign_id=$1'+(action==='confirm'?' FOR UPDATE':''),[id])).rows;
     const preview=attachPreviewTokens(previewRows(people,rows,date1904,new Set(assigned.map(p=>p.influencer_id))),assigned,req.file.buffer,req.body.plan,id);
     if (action==='preview') {
