@@ -12,12 +12,9 @@ const PLATFORMS = ['YT', 'Instagram', 'LinkedIn'];
 
 const EMPTY = { name: '', category: '', domain: '', platform: '', platform_link: '', followers: '', region: '', avg_views: '', rate: '', deliverables: '', phone_number: '', manager_phone: '', language: '', notes: '' };
 
-const StoredMetric = ({inf,field}) => {
-  const {label,title}=rosterMetricSource(inf,field);
-  return <div title={title} style={{minWidth:93}}>
-    <div>{fmtMetric(inf[field])}</div>
-    {label && <div style={{fontSize:10,color:'#64748b',lineHeight:1.3,marginTop:2}}>{label}</div>}
-  </div>;
+const MetricValue = ({inf,field}) => {
+  const {title}=rosterMetricSource(inf,field);
+  return <span title={title}>{fmtMetric(inf[field])}</span>;
 };
 
 export default function InfluencersPage() {
@@ -75,22 +72,19 @@ export default function InfluencersPage() {
         </select>
         <select value={sort} onChange={e => setSort(e.target.value)} style={selStyle}>
           <option value="created_at">Sort: Newest</option>
-          <option value="followers">Sort: Stored Followers</option>
-          <option value="avg_views">Sort: Stored Avg Views</option>
+          <option value="followers">Sort: Followers</option>
+          <option value="avg_views">Sort: Average Views</option>
           <option value="rate">Sort: Rate</option>
           <option value="name">Sort: Name A–Z</option>
         </select>
       </div>
 
-      <div style={{fontSize:11,color:'#64748b',margin:'-8px 0 12px'}}>
-        Counts and sorting use saved values. Different platforms and metric sources are not directly comparable; open a creator for provenance details.
-      </div>
       {/* Table */}
       <div style={{ background: '#fff', border: '1px solid #e8e8e6', borderRadius: 10, overflow: 'hidden' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead>
             <tr style={{ background: '#fafaf9' }}>
-              {['Name', 'Category', 'Domain', 'Platform', 'Stored Followers', 'Stored Avg Views', 'Rate', 'Region'].map(h => (
+              {['Name', 'Category', 'Domain', 'Platform', 'Followers', 'Average Views', 'Rate', 'Region'].map(h => (
                 <th key={h} style={{ padding: '10px 14px', textAlign: 'left', fontSize: 11, fontWeight: 500, color: '#888', borderBottom: '1px solid #e8e8e6', whiteSpace: 'nowrap', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{h}</th>
               ))}
             </tr>
@@ -117,8 +111,8 @@ export default function InfluencersPage() {
                   <td style={{ padding: '10px 14px' }}>{inf.category ? <Badge label={inf.category} color="indigo" /> : <span style={{ color: '#ccc' }}>—</span>}</td>
                   <td style={{ padding: '10px 14px', color: '#666' }}>{inf.domain || '—'}</td>
                   <td style={{ padding: '10px 14px', fontSize: 11, color: '#666' }}>{inf.platform || '—'}</td>
-                  <td style={{ padding: '10px 14px' }}><StoredMetric inf={inf} field="followers" /></td>
-                  <td style={{ padding: '10px 14px' }}><StoredMetric inf={inf} field="avg_views" /></td>
+                  <td style={{ padding: '10px 14px' }}><MetricValue inf={inf} field="followers" /></td>
+                  <td style={{ padding: '10px 14px' }}><MetricValue inf={inf} field="avg_views" /></td>
                   <td style={{ padding: '10px 14px' }}>{fmtINR(inf.rate)}</td>
                   <td style={{ padding: '10px 14px', color: '#666' }}>{inf.region || '—'}</td>
                 </tr>
