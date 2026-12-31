@@ -37,6 +37,7 @@ CREATE TABLE influencers (
   followers INTEGER DEFAULT 0,
   region VARCHAR(100),
   avg_views INTEGER DEFAULT 0,
+  youtube_channel_id TEXT,
   instagram_account_id TEXT,
   instagram_followers_meta JSONB,
   instagram_views_meta JSONB,

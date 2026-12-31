@@ -132,12 +132,14 @@ router.put('/:id', async (req, res) => {
     const previous=row.rows[0];
     if(previous.edit_version!==expected_version)return res.status(409).json({error:'This profile changed. Reload it before saving.'});
     const instagramIdentityChanged=changesInstagramIdentity(previous,{...previous,...values});
-    if(changesYoutubeIdentity(previous,{...previous,...values})||instagramIdentityChanged){
+    const youtubeIdentityChanged=changesYoutubeIdentity(previous,{...previous,...values});
+    if(youtubeIdentityChanged||instagramIdentityChanged){
       if(confirm_channel_change!==true)return res.status(409).json({error:'Confirm the profile change; existing roster stats will become unavailable.'});
       if(keys.some(k=>k==='followers'||k==='avg_views'))return res.status(400).json({error:'Save the corrected profile first, then enter its own stats.'});
       values.followers=null;
       values.avg_views=null;
       if(instagramIdentityChanged)values.instagram_account_id=null;
+      if(youtubeIdentityChanged&&previous.youtube_channel_id!=null)values.youtube_channel_id=null;
     }
     // Manual edits are saved observations, not fresh Business Discovery metrics.
     if(Object.hasOwn(values,'followers')&&previous.instagram_followers_meta!=null)values.instagram_followers_meta=null;
@@ -223,6 +225,8 @@ router.post('/:id/refresh-stats', async (req, res) => {
 
     const profile=youtubeProfile(inf.platform_link,inf.platform);
     if(!profile)return res.status(400).json({error:'Use a valid YouTube channel profile URL, not a video or other link.'});
+    // Fail closed until the additive, nullable identity migration has been applied.
+    if(!Object.hasOwn(inf,'youtube_channel_id'))return res.status(503).json({error:'YouTube refresh storage is not configured. Saved counts were not changed.'});
     const apiKey=process.env.YOUTUBE_API_KEY;
     if(!apiKey)return res.status(500).json({error:'YouTube refresh is not configured on the server.'});
     const ytRes=await fetch(lookupUrl(profile,apiKey),{signal:AbortSignal.timeout(12000)});
@@ -230,24 +234,22 @@ router.post('/:id/refresh-stats', async (req, res) => {
     const data=await ytRes.json();
     const stats=readChannel(data,profile);
     if(!stats)return res.status(404).json({error:'The requested YouTube channel could not be uniquely verified. No stats changed.'});
-    if(profile.kind!=='channel'||stats.followers===null||stats.avg_views===null){
-      const current=await db.query('SELECT xmin::text AS edit_version FROM influencers WHERE id=$1',[inf.id]);
-      if(current.rows[0]?.edit_version!==inf.edit_version)return res.status(409).json({error:'The profile or saved stats changed during refresh. No stats were overwritten.'});
-    }
-    // A mutable handle or legacy username may be reassigned. Without stored
-    // provider-ID provenance, report the resolved channel for explicit review
-    // rather than writing counts as if it were a known identity.
-    if(profile.kind!=='channel')return res.json({skipped:true,reason:'channel_review',edit_version:inf.edit_version,channel_url:'https://www.youtube.com/channel/'+stats.id,channel_title:stats.title,
-      message:'Confirm the resolved channel before saving stats. No stats changed.'});
+    // Google's official channels.list exact handle/username/id filter plus
+    // exactly one returned stable channel ID establishes an initial binding.
+    // Retain the supplied profile URL and reject a later reassigned alias.
+    const current=await db.query('SELECT xmin::text AS edit_version FROM influencers WHERE id=$1',[inf.id]);
+    if(current.rows[0]?.edit_version!==inf.edit_version)return res.status(409).json({error:'The profile or saved stats changed during refresh. No stats were overwritten.'});
+    if(inf.youtube_channel_id!=null&&inf.youtube_channel_id!==stats.id)return res.json({skipped:true,reason:'youtube_identity_mismatch',edit_version:inf.edit_version,
+      message:'YouTube returned a different channel than the saved verified identity. Review and correct the profile link before refreshing again. Saved counts were not changed.'});
     // A partial response is not a fresh pair of statistics. Existing values
     // are saved observations only; never synthesize zero or a denominator.
     if(stats.followers===null||stats.avg_views===null)return res.json({skipped:true,reason:'incomplete_statistics',edit_version:inf.edit_version,
       unavailable:[...(stats.followers===null?['subscribers']:[]),...(stats.avg_views===null?['average views']:[])],
       message:'YouTube did not return complete public statistics. Saved stats were not refreshed.'});
-    const saved=await db.query('UPDATE influencers SET followers=$1, avg_views=$2 WHERE id=$3 AND xmin::text=$4 AND platform=$5 AND platform_link IS NOT DISTINCT FROM $6 AND followers IS NOT DISTINCT FROM $7 AND avg_views IS NOT DISTINCT FROM $8 RETURNING followers,avg_views',
-      [stats.followers,stats.avg_views,inf.id,inf.edit_version,inf.platform,inf.platform_link,inf.followers,inf.avg_views]);
+    const saved=await db.query('UPDATE influencers SET followers=$1, avg_views=$2, youtube_channel_id=$3 WHERE id=$4 AND xmin::text=$5 AND platform=$6 AND platform_link IS NOT DISTINCT FROM $7 AND followers IS NOT DISTINCT FROM $8 AND avg_views IS NOT DISTINCT FROM $9 AND youtube_channel_id IS NOT DISTINCT FROM $10 RETURNING followers,avg_views,youtube_channel_id',
+      [stats.followers,stats.avg_views,stats.id,inf.id,inf.edit_version,inf.platform,inf.platform_link,inf.followers,inf.avg_views,inf.youtube_channel_id]);
     if(!saved.rows.length)return res.status(409).json({error:'The profile or saved stats changed during refresh. No stats were overwritten.'});
-    res.json({updated:true,followers:saved.rows[0].followers,avg_views:saved.rows[0].avg_views,video_count:stats.video_count});
+    res.json({updated:true,followers:saved.rows[0].followers,avg_views:saved.rows[0].avg_views,youtube_channel_id:saved.rows[0].youtube_channel_id,video_count:stats.video_count});
   } catch (err) { res.status(500).json({ error: 'Internal server error' }); }
 });
 
