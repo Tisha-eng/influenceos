@@ -3,6 +3,9 @@ const db = require('../db');
 const auth = require('../middleware/auth');
 const { youtubeProfile, lookupUrl, readChannel, changesYoutubeIdentity, nonnegativeInteger } = require('../youtubeRefresh');
 
+const { instagramProfile, changesInstagramIdentity, getConfig, lookupInstagram, provenance, InstagramError } = require('../instagramRefresh');
+const instagramInFlight=new Set();
+
 router.use(auth);
 
 // GET /api/influencers — list with filters
@@ -114,12 +117,17 @@ router.put('/:id', async (req, res) => {
     if(!row.rows.length)return res.status(404).json({error:'Not found'});
     const previous=row.rows[0];
     if(previous.edit_version!==expected_version)return res.status(409).json({error:'This profile changed. Reload it before saving.'});
-    if(changesYoutubeIdentity(previous,{...previous,...values})){
-      if(confirm_channel_change!==true)return res.status(409).json({error:'Confirm the channel change; existing roster stats will become unavailable.'});
-      if(keys.some(k=>k==='followers'||k==='avg_views'))return res.status(400).json({error:'Save the corrected channel first, then enter its own stats.'});
+    const instagramIdentityChanged=changesInstagramIdentity(previous,{...previous,...values});
+    if(changesYoutubeIdentity(previous,{...previous,...values})||instagramIdentityChanged){
+      if(confirm_channel_change!==true)return res.status(409).json({error:'Confirm the profile change; existing roster stats will become unavailable.'});
+      if(keys.some(k=>k==='followers'||k==='avg_views'))return res.status(400).json({error:'Save the corrected profile first, then enter its own stats.'});
       values.followers=null;
       values.avg_views=null;
+      if(instagramIdentityChanged)values.instagram_account_id=null;
     }
+    // Manual edits are saved observations, not fresh Business Discovery metrics.
+    if(Object.hasOwn(values,'followers')&&previous.instagram_followers_meta!=null)values.instagram_followers_meta=null;
+    if(Object.hasOwn(values,'avg_views')&&previous.instagram_views_meta!=null)values.instagram_views_meta=null;
     const fields=Object.keys(values);
     const result=await db.query('UPDATE influencers SET '+fields.map((k,i)=>k+'=$'+(i+1)).join(', ')+' WHERE id=$'+(fields.length+1)+' AND xmin::text=$'+(fields.length+2)+' RETURNING *, xmin::text AS edit_version',[...fields.map(k=>values[k]),req.params.id,expected_version]);
     if(!result.rows.length)return res.status(409).json({error:'This profile changed. Reload it before saving.'});
@@ -151,8 +159,48 @@ router.post('/:id/refresh-stats', async (req, res) => {
     const inf = row.rows[0];
 
     if (inf.platform === 'Instagram') {
-      return res.json({ skipped: true, reason: 'instagram_oauth_required',
-        message: 'Instagram requires the influencer to connect their own account via OAuth. Stats must be entered manually.' });
+      const profile=instagramProfile(inf.platform_link,inf.platform);
+      if(!profile)return res.status(400).json({error:'Use a valid Instagram profile link, not a Reel, post or other URL.'});
+      const config=getConfig();
+      if(!config)return res.json({skipped:true,reason:'instagram_oauth_required',
+        message:'Instagram Business Discovery is not enabled with approved Meta authorization. Saved counts were not changed.'});
+      // Deployment gate: the reviewed additive migration must be applied first.
+      if(!Object.hasOwn(inf,'instagram_account_id')||!Object.hasOwn(inf,'instagram_followers_meta')||!Object.hasOwn(inf,'instagram_views_meta'))
+        return res.status(503).json({error:'Instagram refresh storage is not configured. Saved counts were not changed.'});
+      if(instagramInFlight.has(inf.id))return res.status(409).json({error:'Instagram refresh is already running for this profile.'});
+      if(instagramInFlight.size>=3)return res.status(429).json({error:'Instagram refresh is busy. Try again shortly.'});
+      instagramInFlight.add(inf.id);
+      try{
+        const confirmation=req.body?.instagram_confirmation;
+        if(confirmation&&confirmation.edit_version!==inf.edit_version)
+          return res.status(409).json({error:'This profile changed. Refresh before confirming the Instagram account.'});
+        const stats=await lookupInstagram(profile,config);
+        const current=await db.query('SELECT xmin::text AS edit_version FROM influencers WHERE id=$1',[inf.id]);
+        if(current.rows[0]?.edit_version!==inf.edit_version)return res.status(409).json({error:'The profile or saved stats changed during refresh. No stats were overwritten.'});
+        const sameAccount=inf.instagram_account_id===stats.account.id;
+        const matchesConfirmation=confirmation?.account_id===stats.account.id&&confirmation?.username===stats.account.username&&confirmation?.edit_version===inf.edit_version;
+        if(confirmation&&!matchesConfirmation)return res.status(409).json({error:'The returned Instagram account changed. Refresh and review it again.'});
+        if(!sameAccount&&!matchesConfirmation)return res.json({skipped:true,reason:'instagram_account_review',edit_version:inf.edit_version,
+          instagram_account_id:stats.account.id,instagram_username:stats.account.username,previous_instagram_account_id:inf.instagram_account_id,
+          message:inf.instagram_account_id?'Instagram returned a different stable account ID. Verify the account before replacing the saved identity and counts. Counts unavailable for the new account will be cleared.':'Verify the returned Instagram professional account before saving its statistics.'});
+        if(stats.followers===null&&stats.average===null)return res.json({skipped:true,reason:'instagram_incomplete',edit_version:inf.edit_version,
+          message:'Instagram did not return usable counts. Saved stats and identity were not changed.'});
+        const meta=provenance(stats,config);
+        const rebinding=!!inf.instagram_account_id&&!sameAccount;
+        const followers=stats.followers!==null?stats.followers:rebinding?null:inf.followers;
+        const views=stats.average!==null?stats.average.value:rebinding?null:inf.avg_views;
+        const followersMeta=meta.followers??(rebinding?null:inf.instagram_followers_meta);
+        const viewsMeta=meta.avg_views??(rebinding?null:inf.instagram_views_meta);
+        const saved=await db.query(
+          'UPDATE influencers SET followers=$1, avg_views=$2, instagram_account_id=$3, instagram_followers_meta=$4, instagram_views_meta=$5 WHERE id=$6 AND xmin::text=$7 AND platform=$8 AND platform_link IS NOT DISTINCT FROM $9 RETURNING followers,avg_views,instagram_account_id,instagram_followers_meta,instagram_views_meta',
+          [followers,views,stats.account.id,followersMeta,viewsMeta,inf.id,inf.edit_version,inf.platform,inf.platform_link]);
+        if(!saved.rows.length)return res.status(409).json({error:'The profile or saved stats changed during refresh. No stats were overwritten.'});
+        return res.json({updated:true,platform:'Instagram',...saved.rows[0],refreshed_fields:[...(meta.followers?['followers']:[]),...(meta.avg_views?['avg_views']:[])],
+          unavailable:[...(meta.followers?[]:['followers']),...(meta.avg_views?[]:['average views'])]});
+      }catch(err){
+        if(err instanceof InstagramError)return res.json({skipped:true,reason:err.reason,message:err.message});
+        return res.status(502).json({error:'Instagram refresh failed. No additional details were exposed.'});
+      }finally{instagramInFlight.delete(inf.id);}
     }
 
     if (inf.platform !== 'YT') {

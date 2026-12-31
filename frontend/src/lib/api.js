@@ -31,7 +31,7 @@ export const influencers = {
   update: (id, data) => api.put(`/influencers/${id}`, data),
   delete: (id) => api.delete(`/influencers/${id}`),
   domains: () => api.get('/influencers/meta/domains'),
-  refreshStats: (id) => api.post(`/influencers/${id}/refresh-stats`),
+  refreshStats: (id, instagram_confirmation) => api.post(`/influencers/${id}/refresh-stats`, instagram_confirmation ? {instagram_confirmation} : {}),
 };
 export const campaigns = {
   list: (params) => api.get('/campaigns', { params }),

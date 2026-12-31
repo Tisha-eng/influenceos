@@ -38,13 +38,16 @@ export default function InfluencerDetailPage() {
   });
 
   const refreshMut = useMutation({
-    mutationFn: () => infApi.refreshStats(id),
+    mutationFn: (confirmation) => infApi.refreshStats(id,confirmation),
     onSuccess: (data) => {
       if (data.skipped) { setRefreshNotice(data); return; }
       setRefreshNotice(null);
       qc.invalidateQueries({queryKey:['influencer', id]});
       qc.invalidateQueries({queryKey:['influencers']});
-      toast.success(`Stats updated — ${fmtMetric(data.followers)} subscribers, ${fmtMetric(data.avg_views)} lifetime avg views`);
+      if(data.platform==='Instagram'){
+        toast.success('Instagram '+data.refreshed_fields.map(f=>f==='followers'?'followers':'Reel average').join(' and ')+' refreshed');
+        if(data.unavailable?.length)setRefreshNotice({message:'Unavailable on this refresh: '+data.unavailable.join(', ')+'. Previously saved values are not newly verified. Unsupported counts are cleared if the account changed; check each field’s source below.'});
+      }else toast.success(`Stats updated — ${fmtMetric(data.followers)} subscribers, ${fmtMetric(data.avg_views)} lifetime avg views`);
     },
     onError: (e) => { setRefreshNotice(null); qc.invalidateQueries({queryKey:['influencer', id]}); toast.error(typeof e === 'string' ? e : 'Failed to fetch stats'); },
   });
@@ -65,8 +68,8 @@ export default function InfluencerDetailPage() {
     const fields=['name','category','domain','platform','platform_link','followers','region','avg_views','rate','deliverables','phone_number','manager_phone','language','notes'];
     const changes=Object.fromEntries(fields.filter(k=>String(form[k]??'')!==String(baseline[k]??'')).map(k=>[k,form[k]]));
     if(!Object.keys(changes).length){setEditing(false);return;}
-    const linkChanged=(Object.hasOwn(changes,'platform')||Object.hasOwn(changes,'platform_link'))&&(baseline.platform==='YT'||form.platform==='YT');
-    const confirmed=!linkChanged||window.confirm('Changing to a different YouTube channel makes previous saved stats unavailable. Save the new profile first, then refresh or enter its own stats. Continue?');
+    const linkChanged=(Object.hasOwn(changes,'platform')||Object.hasOwn(changes,'platform_link'))&&(['YT','Instagram'].includes(baseline.platform)||['YT','Instagram'].includes(form.platform));
+    const confirmed=!linkChanged||window.confirm('Changing to a different creator profile makes previous saved stats unavailable. Save the new profile first, then refresh or enter its own stats. Continue?');
     if(!confirmed)return;
     updateMut.mutate({changes,expected_version:baseline.edit_version,confirm_channel_change:linkChanged});
   };
@@ -93,7 +96,7 @@ export default function InfluencerDetailPage() {
         <div style={{ display: 'flex', gap: 8 }}>
           {(inf.platform === 'YT' || inf.platform === 'Instagram') && !editing && (
             <Btn onClick={() => refreshMut.mutate()} disabled={refreshMut.isPending || updateMut.isPending}
-              title={inf.platform === 'Instagram' ? 'Instagram requires manual entry' : 'Fetch latest stats from YouTube'}>
+              title={inf.platform === 'Instagram' ? 'Refresh public professional Instagram account statistics via Meta' : 'Fetch latest stats from YouTube'}>
               <RefreshCw size={14} style={{ animation: refreshMut.isPending ? 'spin 1s linear infinite' : 'none' }} />
               {refreshMut.isPending ? 'Fetching…' : 'Refresh Stats'}
             </Btn>
@@ -124,9 +127,19 @@ export default function InfluencerDetailPage() {
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Stats & Rates</div>
           <Row editing={editing} form={form} f={f} label="Followers" value={fmtMetric(inf.followers)} field="followers" type="number" />
           <Row editing={editing} form={form} f={f} label="Average Views" value={fmtMetric(inf.avg_views)} field="avg_views" type="number" />
-          {inf.platform==='YT' && <p style={{color:'#64748b',fontSize:11,margin:'8px 0'}}>Saved roster statistics; YouTube average uses channel-lifetime views per public video, not recent campaign results.</p>}
+          {inf.platform==='Instagram' && !editing && <div style={{color:'#64748b',fontSize:11,margin:'8px 0',lineHeight:1.5}}>
+            <div>Followers: {inf.instagram_followers_meta ? 'Meta Business Discovery · @'+inf.instagram_followers_meta.username+' · '+new Date(inf.instagram_followers_meta.fetched_at).toLocaleString('en-IN') : (inf.followers==null?'Unavailable; no verified count':'Previously saved observation; not verified by Meta for this account')}</div>
+            <div>Average views: {inf.instagram_views_meta ? 'Meta public Reel mean · '+inf.instagram_views_meta.sample_count+' Reels · '+new Date(inf.instagram_views_meta.window_start).toLocaleDateString('en-IN')+' to '+new Date(inf.instagram_views_meta.window_end).toLocaleDateString('en-IN')+' · fetched '+new Date(inf.instagram_views_meta.fetched_at).toLocaleString('en-IN') : (inf.avg_views==null?'Unavailable; no verified average':'Previously saved observation; not verified by Meta for this account')}</div>
+            {inf.instagram_views_meta && <div>Most recent eligible Reels among {inf.instagram_views_meta.scanned_media} returned media entries ({inf.instagram_views_meta.eligible_reels} unique Reels; {inf.instagram_views_meta.scanned_media-inf.instagram_views_meta.sample_count} entries outside the sample, including non-Reels, duplicates or older Reels); {inf.instagram_views_meta.scan_complete?'returned media scan complete':inf.instagram_views_meta.scan_status==='missing_cursor'?'continuation cursor unavailable; not latest overall':'bounded scan, not latest overall'}. Includes paid and organic views and may include Facebook crossposts.</div>}
+          </div>}
+          {inf.platform==='YT' && <p style={{color:'#64748b',fontSize:11,margin:'8px 0'}}>Saved roster statistics; source unverified. YouTube Refresh Stats calculates channel-lifetime views per public video, not recent campaign results, but a stored value may also be manually entered or imported.</p>}
           {refreshNotice && !editing && (!refreshNotice.edit_version || refreshNotice.edit_version===inf.edit_version) && <div role="status" style={{fontSize:12,padding:8,color:'#92400e',background:'#fffbeb',marginBottom:8}}>
             {refreshNotice.message}
+            {refreshNotice.reason==='instagram_account_review' && <div style={{display:'grid',gap:6,marginTop:6}}>
+              <a href={'https://instagram.com/'+refreshNotice.instagram_username} target="_blank" rel="noreferrer">Review @{refreshNotice.instagram_username}</a>
+              <div>Returned account ID: {refreshNotice.instagram_account_id}{refreshNotice.previous_instagram_account_id?' · Saved ID: '+refreshNotice.previous_instagram_account_id:''}</div>
+              <Btn disabled={refreshMut.isPending} onClick={()=>refreshMut.mutate({account_id:refreshNotice.instagram_account_id,username:refreshNotice.instagram_username,edit_version:refreshNotice.edit_version})}>Confirm Instagram account and refresh</Btn>
+            </div>}
             {refreshNotice.channel_url && <div style={{display:'grid',gap:6,marginTop:6}}>
               <a href={refreshNotice.channel_url} target="_blank" rel="noreferrer">{refreshNotice.channel_title || 'Open resolved YouTube channel'}</a>
               <Btn onClick={()=>startEdit(refreshNotice.channel_url)}>Review channel URL</Btn>
