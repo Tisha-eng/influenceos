@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { influencers as infApi } from '../lib/api';
-import { rosterMetricSource } from '../lib/rosterMetricSource.mjs';
 import { PageHeader, Badge, Btn, Input, Select, fmtMetric, fmtINR, Modal } from '../components/ui';
 import { Plus, Search, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -11,11 +10,6 @@ const CATEGORIES = ['nano', 'micro', 'macro', 'mega'];
 const PLATFORMS = ['YT', 'Instagram', 'LinkedIn'];
 
 const EMPTY = { name: '', category: '', domain: '', platform: '', platform_link: '', followers: '', region: '', avg_views: '', rate: '', deliverables: '', phone_number: '', manager_phone: '', language: '', notes: '' };
-
-const MetricValue = ({inf,field}) => {
-  const {title}=rosterMetricSource(inf,field);
-  return <span title={title}>{fmtMetric(inf[field])}</span>;
-};
 
 export default function InfluencersPage() {
   const navigate = useNavigate();
@@ -111,8 +105,8 @@ export default function InfluencersPage() {
                   <td style={{ padding: '10px 14px' }}>{inf.category ? <Badge label={inf.category} color="indigo" /> : <span style={{ color: '#ccc' }}>—</span>}</td>
                   <td style={{ padding: '10px 14px', color: '#666' }}>{inf.domain || '—'}</td>
                   <td style={{ padding: '10px 14px', fontSize: 11, color: '#666' }}>{inf.platform || '—'}</td>
-                  <td style={{ padding: '10px 14px' }}><MetricValue inf={inf} field="followers" /></td>
-                  <td style={{ padding: '10px 14px' }}><MetricValue inf={inf} field="avg_views" /></td>
+                  <td style={{ padding: '10px 14px' }}>{fmtMetric(inf.followers)}</td>
+                  <td style={{ padding: '10px 14px' }}>{fmtMetric(inf.avg_views)}</td>
                   <td style={{ padding: '10px 14px' }}>{fmtINR(inf.rate)}</td>
                   <td style={{ padding: '10px 14px', color: '#666' }}>{inf.region || '—'}</td>
                 </tr>
