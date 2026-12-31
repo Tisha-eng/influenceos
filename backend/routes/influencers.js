@@ -6,6 +6,19 @@ const { youtubeProfile, lookupUrl, readChannel, changesYoutubeIdentity, nonnegat
 const { instagramProfile, changesInstagramIdentity, getConfig, lookupInstagram, provenance, InstagramError } = require('../instagramRefresh');
 const instagramInFlight=new Set();
 
+// Standard Access pilot: only the verified app owner's existing BrandBikega
+// account may invoke this provider. JWT email alone is not enough to establish
+// a current unique user; reject a deleted or case-variant duplicate account.
+const normalizedEmail=value=>typeof value==='string'?value.trim().toLowerCase():'';
+async function pilotOwnerAuthorized(user){
+  const owner=normalizedEmail(process.env.META_REFRESH_OWNER_EMAIL);
+  if(!owner||!/^\S+@\S+\.\S+$/.test(owner)||normalizedEmail(user?.email)!==owner||typeof user?.id!=='string')return false;
+  const result=await db.query('SELECT id,email FROM users WHERE LOWER(email)=$1 LIMIT 2',[owner]);
+  return result.rows.length===1&&String(result.rows[0].id)===user.id&&normalizedEmail(result.rows[0].email)===owner;
+}
+const ownerOnlyNotice={skipped:true,reason:'instagram_owner_only',
+  message:'Instagram refresh is currently restricted to the verified Meta app owner. Saved counts were not changed.'};
+
 router.use(auth);
 
 // GET /api/influencers — list with filters
@@ -164,6 +177,7 @@ router.post('/:id/refresh-stats', async (req, res) => {
       const config=getConfig();
       if(!config)return res.json({skipped:true,reason:'instagram_oauth_required',
         message:'Instagram Business Discovery is not enabled with approved Meta authorization. Saved counts were not changed.'});
+      if(!await pilotOwnerAuthorized(req.user))return res.json(ownerOnlyNotice);
       // Deployment gate: the reviewed additive migration must be applied first.
       if(!Object.hasOwn(inf,'instagram_account_id')||!Object.hasOwn(inf,'instagram_followers_meta')||!Object.hasOwn(inf,'instagram_views_meta'))
         return res.status(503).json({error:'Instagram refresh storage is not configured. Saved counts were not changed.'});
@@ -175,6 +189,7 @@ router.post('/:id/refresh-stats', async (req, res) => {
         if(confirmation&&confirmation.edit_version!==inf.edit_version)
           return res.status(409).json({error:'This profile changed. Refresh before confirming the Instagram account.'});
         const stats=await lookupInstagram(profile,config);
+        if(!await pilotOwnerAuthorized(req.user))return res.json(ownerOnlyNotice);
         const current=await db.query('SELECT xmin::text AS edit_version FROM influencers WHERE id=$1',[inf.id]);
         if(current.rows[0]?.edit_version!==inf.edit_version)return res.status(409).json({error:'The profile or saved stats changed during refresh. No stats were overwritten.'});
         const sameAccount=inf.instagram_account_id===stats.account.id;

@@ -64,12 +64,14 @@ test('official provider failures and identity mismatches never expose provider d
  await assert.rejects(lookupInstagram(profile,config,async()=>{throw Error('secret value')}),e=>e.reason==='instagram_provider_unavailable'&&!e.message.includes('secret'));
 });
 test('authenticated refresh: disabled gate, identity review, valid zero, partial result, stale and duplicate guards, manual provenance clear',async t=>{
- const env={INSTAGRAM_REFRESH_ENABLED:process.env.INSTAGRAM_REFRESH_ENABLED,META_IG_USER_ID:process.env.META_IG_USER_ID,META_GRAPH_API_VERSION:process.env.META_GRAPH_API_VERSION,META_ACCESS_TOKEN:process.env.META_ACCESS_TOKEN,JWT_SECRET:process.env.JWT_SECRET};
- process.env.JWT_SECRET='synthetic-instagram-route';delete process.env.INSTAGRAM_REFRESH_ENABLED;
+ const env={INSTAGRAM_REFRESH_ENABLED:process.env.INSTAGRAM_REFRESH_ENABLED,META_IG_USER_ID:process.env.META_IG_USER_ID,META_GRAPH_API_VERSION:process.env.META_GRAPH_API_VERSION,META_ACCESS_TOKEN:process.env.META_ACCESS_TOKEN,META_REFRESH_OWNER_EMAIL:process.env.META_REFRESH_OWNER_EMAIL,JWT_SECRET:process.env.JWT_SECRET};
+ process.env.JWT_SECRET='synthetic-instagram-route';delete process.env.INSTAGRAM_REFRESH_ENABLED;delete process.env.META_REFRESH_OWNER_EMAIL;
  let row={id:'r',name:'Creator',platform:'Instagram',platform_link:'https://instagram.com/creator',followers:500,avg_views:200,edit_version:'1',instagram_account_id:null,instagram_followers_meta:null,instagram_views_meta:null};
+ let ownerRows=[{id:'synthetic',email:'Owner@Example.test'}];
  let version=1,writes=0,calls=0,provider=data([reel(1,1,0)],{followers_count:0}),pause=null,started=null;
  const change=values=>{row={...row,...values,edit_version:String(++version)}};
  const db={query:async(sql,p)=>{
+  if(sql.startsWith('SELECT id,email FROM users')){assert.deepEqual(p,['owner@example.test']);return {rows:ownerRows};}
   if(sql.startsWith('SELECT *, xmin'))return {rows:[{...row}]};if(sql.startsWith('SELECT xmin'))return {rows:[{edit_version:row.edit_version}]};
   if(sql.startsWith('UPDATE influencers SET followers=$1, avg_views=$2, instagram_account_id')){
    if(p[6]!==row.edit_version||p[7]!==row.platform||p[8]!==row.platform_link)return {rows:[]};
@@ -87,13 +89,24 @@ test('authenticated refresh: disabled gate, identity review, valid zero, partial
  const app=express();app.use(express.json());try{app.use('/api/influencers',require('./routes/influencers'));}finally{Module._load=old;}
  const original=global.fetch;global.fetch=async(u,o)=>{if(String(u).startsWith('https://graph.facebook.com/')){calls++;if(pause){started?.();await pause;}return response(provider);}return original(u,o)};
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
- const base='http://127.0.0.1:'+server.address().port+'/api/influencers/r',headers={Authorization:'Bearer '+jwt.sign({id:'synthetic',role:'member'},process.env.JWT_SECRET),'Content-Type':'application/json'};
- async function call(path,method,body){const r=await fetch(base+path,{headers,method,body:JSON.stringify(body||{})});return {status:r.status,body:await r.json()}}
+ const base='http://127.0.0.1:'+server.address().port+'/api/influencers/r',headers={Authorization:'Bearer '+jwt.sign({id:'synthetic',email:'OWNER@example.test',role:'member'},process.env.JWT_SECRET),'Content-Type':'application/json'};
+ async function call(path,method,body,alternate){const r=await fetch(base+path,{headers:alternate||headers,method,body:JSON.stringify(body||{})});return {status:r.status,body:await r.json()}}
  const refresh=confirmation=>call('/refresh-stats','POST',confirmation?{instagram_confirmation:confirmation}:{});
  const edit=(changes,confirm_channel_change=false)=>call('','PUT',{changes,expected_version:row.edit_version,confirm_channel_change});
  try{
   assert.equal((await refresh()).body.reason,'instagram_oauth_required');assert.equal(calls,0);
   Object.assign(process.env,{INSTAGRAM_REFRESH_ENABLED:'true',META_IG_USER_ID:config.caller,META_GRAPH_API_VERSION:config.version,META_ACCESS_TOKEN:config.token});
+  assert.equal((await refresh()).body.reason,'instagram_owner_only');assert.equal(calls,0);
+  process.env.META_REFRESH_OWNER_EMAIL=' Owner@example.test ';
+  for(const user of [{id:'nonowner',email:'someone@example.test',role:'admin'},{id:'synthetic',role:'admin'},{id:'nonowner',email:'owner@example.test',role:'admin'}]){
+    const alternate={...headers,Authorization:'Bearer '+jwt.sign(user,process.env.JWT_SECRET)};
+    const denied=await call('/refresh-stats','POST',{},alternate);
+    assert.equal(denied.body.reason,'instagram_owner_only');assert.equal(calls,0);assert.equal(writes,0);
+  }
+  ownerRows=[];assert.equal((await refresh()).body.reason,'instagram_owner_only');assert.equal(calls,0);
+  ownerRows=[{id:'synthetic',email:'Owner@Example.test'},{id:'duplicate',email:'owner@example.test'}];
+  assert.equal((await refresh()).body.reason,'instagram_owner_only');assert.equal(calls,0);
+  ownerRows=[{id:'synthetic',email:'Owner@Example.test'}];
   change({platform_link:'https://instagram.com/reel/invalid'});assert.equal((await refresh()).status,400);assert.equal(calls,0);change({platform_link:'https://instagram.com/creator'});
   const preview=await refresh();assert.equal(preview.body.reason,'instagram_account_review');assert.equal(writes,0);
   assert.equal((await refresh({account_id:'201',username:'creator',edit_version:row.edit_version})).status,409);assert.equal(writes,0);
@@ -105,6 +118,10 @@ test('authenticated refresh: disabled gate, identity review, valid zero, partial
   const begin=new Promise(r=>started=r);let release;pause=new Promise(r=>release=r);
   const pending=refresh();await begin;assert.equal((await refresh()).status,409);
   assert.equal((await edit({followers:777})).status,200);assert.equal(row.instagram_followers_meta,null);release();assert.equal((await pending).status,409);pause=null;assert.equal(row.followers,777);
+  const beforeRevocationWrites=writes;const waitOwner=new Promise(r=>started=r);pause=new Promise(r=>release=r);
+  const revocation=refresh();await waitOwner;ownerRows=[];release();
+  assert.equal((await revocation).body.reason,'instagram_owner_only');assert.equal(writes,beforeRevocationWrites);pause=null;
+  ownerRows=[{id:'synthetic',email:'Owner@Example.test'}];
   provider=data([reel(2,2,undefined)],{id:'300',followers_count:456});const rebind=await refresh();assert.equal(rebind.body.reason,'instagram_account_review');assert.equal(row.instagram_account_id,'200');
   assert.equal((await refresh({account_id:'300',username:'creator',edit_version:row.edit_version})).body.updated,true);assert.equal(row.instagram_account_id,'300');assert.equal(row.avg_views,null);assert.equal(row.instagram_views_meta,null);
   assert.equal((await edit({platform_link:'https://instagram.com/other'})).status,409);assert.equal((await edit({platform_link:'https://instagram.com/other'},true)).status,200);assert.equal(row.instagram_account_id,null);assert.equal(row.followers,null);

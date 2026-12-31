@@ -96,7 +96,7 @@ export default function InfluencerDetailPage() {
         <div style={{ display: 'flex', gap: 8 }}>
           {(inf.platform === 'YT' || inf.platform === 'Instagram') && !editing && (
             <Btn onClick={() => refreshMut.mutate()} disabled={refreshMut.isPending || updateMut.isPending}
-              title={inf.platform === 'Instagram' ? 'Refresh public professional Instagram account statistics via Meta' : 'Fetch latest stats from YouTube'}>
+              title={inf.platform === 'Instagram' ? 'Refresh public professional Instagram statistics via Meta (verified app owner only during pilot)' : 'Fetch latest stats from YouTube'}>
               <RefreshCw size={14} style={{ animation: refreshMut.isPending ? 'spin 1s linear infinite' : 'none' }} />
               {refreshMut.isPending ? 'Fetching…' : 'Refresh Stats'}
             </Btn>
