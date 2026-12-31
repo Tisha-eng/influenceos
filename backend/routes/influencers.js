@@ -195,9 +195,11 @@ router.post('/:id/refresh-stats', async (req, res) => {
         const sameAccount=inf.instagram_account_id===stats.account.id;
         const matchesConfirmation=confirmation?.account_id===stats.account.id&&confirmation?.username===stats.account.username&&confirmation?.edit_version===inf.edit_version;
         if(confirmation&&!matchesConfirmation)return res.status(409).json({error:'The returned Instagram account changed. Refresh and review it again.'});
-        if(!sameAccount&&!matchesConfirmation)return res.json({skipped:true,reason:'instagram_account_review',edit_version:inf.edit_version,
+        // Meta already verified the exact normalized username and stable target ID.
+        // First-time binding is automatic; a changed saved stable ID still requires review.
+        if(inf.instagram_account_id&&!sameAccount&&!matchesConfirmation)return res.json({skipped:true,reason:'instagram_account_review',edit_version:inf.edit_version,
           instagram_account_id:stats.account.id,instagram_username:stats.account.username,previous_instagram_account_id:inf.instagram_account_id,
-          message:inf.instagram_account_id?'Instagram returned a different stable account ID. Verify the account before replacing the saved identity and counts. Counts unavailable for the new account will be cleared.':'Verify the returned Instagram professional account before saving its statistics.'});
+          message:'Instagram returned a different stable account ID. Verify the account before replacing the saved identity and counts. Counts unavailable for the new account will be cleared.'});
         if(stats.followers===null&&stats.average===null)return res.json({skipped:true,reason:'instagram_incomplete',edit_version:inf.edit_version,
           message:'Instagram did not return usable counts. Saved stats and identity were not changed.'});
         const meta=provenance(stats,config);
