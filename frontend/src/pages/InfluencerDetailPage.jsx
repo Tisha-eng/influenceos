@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { influencers as infApi } from '../lib/api';
-import { Card, Badge, Btn, Select, statusColor, fmtMetric, fmtINR } from '../components/ui';
-import { ArrowLeft, Edit2, Save, X, RefreshCw } from 'lucide-react';
+import { auth as authApi, influencers as infApi } from '../lib/api';
+import { Card, Badge, Btn, Select, Input, Modal, statusColor, fmtMetric, fmtINR } from '../components/ui';
+import { ArrowLeft, Edit2, Save, X, RefreshCw, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const CATEGORIES = ['nano', 'micro', 'macro', 'mega'];
@@ -28,6 +28,13 @@ export default function InfluencerDetailPage() {
   const [form, setForm] = useState(null);
   const [baseline, setBaseline] = useState(null);
   const [refreshNotice, setRefreshNotice] = useState(null);
+
+  const [deleteOpen,setDeleteOpen]=useState(false);
+  const [deleteName,setDeleteName]=useState('');
+  const [confirmHistory,setConfirmHistory]=useState(false);
+  const {data:me}=useQuery({queryKey:['influencer-delete-account'],queryFn:authApi.me,retry:false,staleTime:0});
+  const preview=useQuery({queryKey:['influencer-deletion-preview',id],queryFn:()=>infApi.deletionPreview(id),enabled:deleteOpen,retry:false,staleTime:0,gcTime:0});
+  const deleteMut=useMutation({mutationFn:()=>infApi.delete(id,deleteName,preview.data?.previewToken,confirmHistory),onSuccess:()=>{qc.removeQueries({queryKey:['influencer',id],exact:true});for(const key of ['influencers','influencers-search','campaign','campaigns','payments','dashboard'])qc.invalidateQueries({queryKey:[key]});toast.success('Influencer permanently deleted');navigate('/influencers');},onError:e=>{toast.error(typeof e==='string'?e:'Deletion failed');setDeleteName('');setConfirmHistory(false);preview.refetch();}});
 
   const { data: inf, isLoading } = useQuery({ queryKey: ['influencer', id], queryFn: () => infApi.get(id) });
 
@@ -94,6 +101,7 @@ export default function InfluencerDetailPage() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
+          {me?.role==='admin'&&!editing&&<Btn variant="danger" disabled={refreshMut.isPending||updateMut.isPending||deleteMut.isPending} onClick={()=>{setDeleteName('');setConfirmHistory(false);setDeleteOpen(true);}}><Trash2 size={14}/> Delete</Btn>}
           {(inf.platform === 'YT' || inf.platform === 'Instagram') && !editing && (
             <Btn onClick={() => refreshMut.mutate()} disabled={refreshMut.isPending || updateMut.isPending}
               title={inf.platform === 'Instagram' ? 'Refresh public professional Instagram statistics via Meta (verified app owner only during pilot)' : 'Fetch latest stats from YouTube'}>
@@ -200,6 +208,35 @@ export default function InfluencerDetailPage() {
           ) : <div style={{ fontSize: 13, color: inf.notes ? '#1a1a1a' : '#ccc' }}>{inf.notes || 'No notes.'}</div>}
         </Card>
       </div>
+      {deleteOpen&&<Modal title="Permanently delete influencer?" onClose={()=>!deleteMut.isPending&&setDeleteOpen(false)}>
+        {preview.isFetching&&<p>Checking current deletion impact…</p>}
+        {preview.isError&&<p role="alert">{typeof preview.error==='string'?preview.error:'Unable to load the deletion preview.'}</p>}
+        {!preview.isFetching&&preview.data&&<>
+          <p>This permanently deletes <strong>{preview.data.name}</strong> ({preview.data.platform||'platform not set'}) and the records listed below. This cannot be undone.</p>
+          {preview.data.profile&&<p style={{overflowWrap:'anywhere',fontSize:12}}>Profile: {preview.data.profile}</p>}
+          <ul>
+            <li>{preview.data.impact.assignments} campaign assignment(s) and their recorded performance</li>
+            <li>{preview.data.impact.payments} related payment record(s) totaling ₹{BigInt(preview.data.impact.total_amount).toLocaleString('en-IN')}, including {preview.data.impact.invoices} with invoice details or files</li>
+            {preview.data.impact.by_status.map(p=><li key={p.status}>{p.status}: {p.count} payment(s), ₹{BigInt(p.amount).toLocaleString('en-IN')}</li>)}
+          </ul>
+          {preview.data.impact.campaigns.length>0&&<div style={{maxHeight:170,overflow:'auto',border:'1px solid #e8e8e6',borderRadius:7,padding:9}}>
+            <strong>Affected campaigns (campaigns are retained)</strong>
+            {preview.data.impact.campaigns.map(c=><p key={c.id} style={{fontSize:12,margin:'7px 0'}}>{c.name}: {c.removed_assignments} assignment(s) removed, {c.remaining_assignments} remaining; {c.removed_payments} payment(s) removed, {c.remaining_payments} remaining.</p>)}
+          </div>}
+          <p style={{fontSize:12}}>Campaign counts and payment dashboard totals will update automatically. Other influencers, campaign payment terms, unrelated invoices, manually entered campaign budget, reach and engagement figures, and the deletion audit trail stay intact.</p>
+          {preview.data.blockers.length>0?<div role="alert" style={{color:'#991b1b'}}><strong>Deletion blocked:</strong><ul>{preview.data.blockers.map(b=><li key={b}>{b}</li>)}</ul></div>:<>
+            <Input label="Type the exact influencer name to confirm" value={deleteName} onChange={setDeleteName}/>
+            <label style={{display:'flex',gap:9,alignItems:'flex-start',fontSize:13,marginTop:10}}>
+              <input type="checkbox" checked={confirmHistory} onChange={e=>setConfirmHistory(e.target.checked)}/>
+              I understand that the influencer and all listed payment and campaign assignment history, including their invoice details and files, will be permanently deleted.
+            </label>
+          </>}
+        </>}
+        <div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:14}}>
+          <Btn disabled={deleteMut.isPending} onClick={()=>setDeleteOpen(false)}>Cancel</Btn>
+          <Btn variant="danger" disabled={deleteMut.isPending||preview.isFetching||preview.isError||!preview.data?.canDelete||deleteName!==preview.data?.name||!confirmHistory} onClick={()=>deleteMut.mutate()}>{deleteMut.isPending?'Deleting…':'Permanently delete'}</Btn>
+        </div>
+      </Modal>}
     </div>
   );
 }
