@@ -108,10 +108,11 @@ test('authenticated refresh: disabled gate, identity review, valid zero, partial
   assert.equal((await refresh()).body.reason,'instagram_owner_only');assert.equal(calls,0);
   ownerRows=[{id:'synthetic',email:'Owner@Example.test'}];
   change({platform_link:'https://instagram.com/reel/invalid'});assert.equal((await refresh()).status,400);assert.equal(calls,0);change({platform_link:'https://instagram.com/creator'});
-  const preview=await refresh();assert.equal(preview.body.reason,'instagram_account_review');assert.equal(writes,0);
-  assert.equal((await refresh({account_id:'201',username:'creator',edit_version:row.edit_version})).status,409);assert.equal(writes,0);
+  provider=data([],{username:'different'});assert.equal((await refresh()).body.reason,'instagram_identity_mismatch');assert.equal(writes,0);assert.equal(row.instagram_account_id,null);
+  provider=data([],{followers_count:undefined});assert.equal((await refresh()).body.reason,'instagram_incomplete');assert.equal(writes,0);assert.equal(row.instagram_account_id,null);
   provider=data([reel(1,1,undefined)],{followers_count:0});
-  const confirmed=await refresh({account_id:'200',username:'creator',edit_version:row.edit_version});assert.equal(confirmed.body.updated,true);assert.equal(row.followers,0);assert.equal(row.avg_views,200);assert.equal(row.instagram_views_meta,null);assert.equal(row.instagram_account_id,'200');
+  assert.equal((await refresh({account_id:'201',username:'creator',edit_version:row.edit_version})).status,409);assert.equal(writes,0);
+  const confirmed=await refresh();assert.equal(confirmed.body.updated,true);assert.equal(row.followers,0);assert.equal(row.avg_views,200);assert.equal(row.instagram_views_meta,null);assert.equal(row.instagram_account_id,'200');
   provider=data([reel(1,1,0)],{followers_count:0});assert.equal((await refresh()).body.updated,true);assert.equal(row.avg_views,0);
   const oldViews=row.instagram_views_meta;
   provider=data([reel(2,2,undefined)],{followers_count:123});assert.equal((await refresh()).body.updated,true);assert.equal(row.followers,123);assert.equal(row.avg_views,0);assert.equal(row.instagram_views_meta,oldViews);
